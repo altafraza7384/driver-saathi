@@ -92,7 +92,9 @@ function doneText(lang: UserLang): string {
 
 export const financeAi = onCall({ secrets: [GROQ_API_KEY], region: "asia-south1", timeoutSeconds: 300 }, async (req) => {
   const uid = requireVerifiedDriver(req);
-  const parsed = Msgs.safeParse(req.data?.messages);
+  const raw = req.data?.messages;
+  if (!Array.isArray(raw) || raw.length < 1 || raw.length > 20) throw new HttpsError("invalid-argument", "Invalid messages");
+  const parsed = Msgs.safeParse(raw);
   if (!parsed.success) throw new HttpsError("invalid-argument", "Invalid messages");
   if (!(await consumeQuota(uid, "finance-ai", (await getAiLimits(uid)).financeAi))) throw new HttpsError("resource-exhausted", "AI usage limit reached");
 
@@ -141,7 +143,9 @@ const TOOLS = [
 
 export const chat = onCall({ secrets: [GROQ_API_KEY], region: "asia-south1" }, async (req) => {
   const uid = requireVerifiedDriver(req);
-  const parsed = Msgs.safeParse(req.data?.messages);
+  const raw = req.data?.messages;
+  if (!Array.isArray(raw) || raw.length < 1 || raw.length > 20) throw new HttpsError("invalid-argument", "Invalid messages");
+  const parsed = Msgs.safeParse(raw);
   if (!parsed.success) throw new HttpsError("invalid-argument", "Invalid messages");
   if (!(await consumeQuota(uid, "chat", (await getAiLimits(uid)).chat))) throw new HttpsError("resource-exhausted", "AI usage limit reached");
   const userLang = detectLang(parsed.data);
