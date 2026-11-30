@@ -190,7 +190,14 @@ export default function SettingsPage() {
     }
   };
 
-  const handleLogout = async () => { await signOut(); navigate("/auth"); };
+  const handleLogout = async () => {
+    try {
+      await signOut();
+      navigate("/auth");
+    } catch (err) {
+      toast.error(friendlyErrorMessage(err, "Could not log out. Check your connection and try again."));
+    }
+  };
 
   const initials = (profile?.full_name || user?.email || "U").split(" ").map((w: string) => w[0]).join("").toUpperCase().slice(0, 2);
   const hasProfile = profile?.full_name || profile?.phone || profile?.vehicle_type;
