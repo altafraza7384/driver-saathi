@@ -92,4 +92,28 @@ describe("sendNotifications (in-memory Firestore)", () => {
     expect(sent.length).toBe(0);
     expect([...store.keys()].some((k) => k.includes("sentNotifications"))).toBe(false); // claim released → retried
   });
+  it("does not take over a young unfinished claim (audit P1-1)", async () => {
+    store.set(`users/${UID}/reminders/r5`, { title: "Busy", notify_at: "2026-11-01T22:58:00.000Z", is_completed: false });
+    const key = "reminders_r5_2026-11-01T22-58-00-000Z";
+    store.set(`users/${UID}/sentNotifications/${key}`, { sent_at: null, claimed_at: "2026-11-01T22:59:00.000Z", claim_owner: "other-run" });
+    await runAt("2026-11-01T23:00:00.000Z"); // claim is 1 minute old
+    expect(sent.length).toBe(0);
+    expect(store.get(`users/${UID}/sentNotifications/${key}`)?.claim_owner).toBe("other-run");
+  });
+  it("reclaims an expired unfinished claim and sends", async () => {
+    store.set(`users/${UID}/reminders/r6`, { title: "Stuck", notify_at: "2026-11-01T22:58:00.000Z", is_completed: false });
+    const key = "reminders_r6_2026-11-01T22-58-00-000Z";
+    store.set(`users/${UID}/sentNotifications/${key}`, { sent_at: null, claimed_at: "2026-11-01T22:40:00.000Z", claim_owner: "dead-run" });
+    await runAt("2026-11-01T23:00:00.000Z"); // claim is 20 minutes old
+    expect(sent.length).toBe(1);
+    const c = store.get(`users/${UID}/sentNotifications/${key}`);
+    expect(c?.claim_owner).not.toBe("dead-run");
+    expect(c?.sent_at).toBeTruthy();
+  });
+  it("reclaims an old unfinished claim that has no claimed_at", async () => {
+    store.set(`users/${UID}/reminders/r7`, { title: "Legacy", notify_at: "2026-11-01T22:58:00.000Z", is_completed: false });
+    store.set(`users/${UID}/sentNotifications/reminders_r7_2026-11-01T22-58-00-000Z`, { sent_at: null });
+    await runAt("2026-11-01T23:00:00.000Z");
+    expect(sent.length).toBe(1);
+  });
 });
