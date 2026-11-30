@@ -11,6 +11,7 @@
 // readable. For the same reason amounts use "Rs." — the built-in fonts
 // have no ₹ glyph.
 import jsPDF from "jspdf";
+import { debtTotalRepayable } from "@/lib/debts";
 import autoTable from "jspdf-autotable";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -90,7 +91,7 @@ const SECTIONS: Section[] = [
       { label: "Months", value: (r) => text(num(r.tenure_months) || "") },
       { label: "EMI / month", value: (r) => fmtMoney(Math.round(num(r.emi_amount))), align: "right" },
       { label: "Paid", value: (r) => fmtMoney(num(r.total_paid)), align: "right" },
-      { label: "Remaining", value: (r) => fmtMoney(Math.max(0, num(r.principal) - num(r.total_paid))), align: "right" },
+      { label: "Remaining", value: (r) => fmtMoney(Math.max(0, debtTotalRepayable(r as never) - num(r.total_paid))), align: "right" },
       { label: "Status", value: (r) => (r.is_active === false ? "Closed" : "Active") },
     ],
   },
@@ -337,7 +338,7 @@ export async function buildBackupPdf(fetchTable: Fetch, opts: { name?: string | 
   const tx = data.transactions ?? [];
   const income = tx.filter((t) => t.type === "income").reduce((s, t) => s + num(t.amount), 0);
   const expense = tx.filter((t) => t.type !== "income").reduce((s, t) => s + num(t.amount), 0);
-  const loansLeft = (data.debts ?? []).filter((d) => d.is_active !== false).reduce((s, d) => s + Math.max(0, num(d.principal) - num(d.total_paid)), 0);
+  const loansLeft = (data.debts ?? []).filter((d) => d.is_active !== false).reduce((s, d) => s + Math.max(0, debtTotalRepayable(d as never) - num(d.total_paid)), 0);
   y += 3;
   autoTable(doc, {
     startY: y,
