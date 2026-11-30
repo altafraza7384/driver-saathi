@@ -70,6 +70,8 @@ export function SubscriptionPlansCard() {
   const countdown = useCountdownToMidnight();
   const [paying, setPaying] = useState(false);
   const [payMsg, setPayMsg] = useState<"success" | "error" | null>(null);
+  // Real first-debit date of the checkout the server returned (audit P1-6).
+  const [firstDebit, setFirstDebit] = useState<string | null>(null);
   const [cancelOpen, setCancelOpen] = useState(false);
   const [cancelling, setCancelling] = useState(false);
 
@@ -108,7 +110,12 @@ export function SubscriptionPlansCard() {
     try {
       const create = httpsCallable(firebaseFunctions, "createRazorpaySubscription");
       const res = await create({ planInterval: plan.billing_interval, adminPlanId: plan.id });
-      const data = res.data as { subscriptionId: string; keyId: string };
+      const data = res.data as { subscriptionId: string; keyId: string; firstDebitAt?: number | null };
+      setFirstDebit(
+        typeof data.firstDebitAt === "number"
+          ? new Date(data.firstDebitAt * 1000).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })
+          : null,
+      );
       if (!(await loadRazorpay())) throw new Error("checkout-load");
       const RazorpayCtor = (window as unknown as { Razorpay: new (o: Record<string, unknown>) => { open: () => void } }).Razorpay;
       let checkoutResp : { razorpay_payment_id?: string; razorpay_subscription_id?: string; razorpay_signature?: string } | null = null;
@@ -297,7 +304,7 @@ export function SubscriptionPlansCard() {
             const mrp = mrpFor(p);
             const per = perFor(p);
             return (
-              <div key={p.id} onClick={() => { setSelected(p); setPayMsg(null); }} className="cursor-pointer rounded-lg border border-border p-3 hover:border-primary/50">
+              <div key={p.id} onClick={() => { setSelected(p); setPayMsg(null); setFirstDebit(null); }} className="cursor-pointer rounded-lg border border-border p-3 hover:border-primary/50">
                 <div className="flex items-baseline justify-between gap-2">
                   <p className="font-bold">{p.name}</p>
                   <div className="text-right whitespace-nowrap">
@@ -390,6 +397,9 @@ export function SubscriptionPlansCard() {
                       <Button disabled={paying} onClick={() => selected && startTrial(selected)} className="w-full">
                         {paying ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Flame className="mr-2 h-4 w-4" />} {t("plans.startTrial", { days: TRIAL_DAYS })}
                       </Button>
+                    )}
+                    {firstDebit && (
+                      <p className="text-sm text-muted-foreground">{t("plans.firstChargeOn", { date: firstDebit })}</p>
                     )}
                     {payMsg === "success" && (
                       <p className="text-sm font-semibold text-green-700">{t("plans.paySuccess")}</p>
