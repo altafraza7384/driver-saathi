@@ -64,4 +64,23 @@ describe("useAuth.signOut result handling", () => {
     await act(async () => { await r.current.signOut(); });
     expect(mockSignOut).toHaveBeenCalledTimes(1);
   });
+
+  it("clears stored chat history when the sign-out succeeds (audit P1-2)", async () => {
+    localStorage.setItem("ds-assistant-chat:u1", "[{}]");
+    localStorage.setItem("ds-finance-chat:u1", "[{}]");
+    mockSignOut.mockResolvedValue({ error: null });
+    const r = await run();
+    await act(async () => { await r.current.signOut(); });
+    expect(localStorage.getItem("ds-assistant-chat:u1")).toBeNull();
+    expect(localStorage.getItem("ds-finance-chat:u1")).toBeNull();
+  });
+
+  it("keeps chat history when the user is still signed in after a failed logout", async () => {
+    localStorage.setItem("ds-assistant-chat:u1", "[{}]");
+    mockSignOut.mockResolvedValue({ error: new Error("network down") });
+    const r = await run();
+    await act(async () => { await r.current.signOut().catch(() => {}); });
+    expect(localStorage.getItem("ds-assistant-chat:u1")).toBe("[{}]");
+    localStorage.clear();
+  });
 });
