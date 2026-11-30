@@ -171,6 +171,42 @@ describe("malformed-data hardening", () => {
   });
 });
 
+// Profile-email consistency (audit H-M1): the profile email must equal the
+// caller's Auth token email, so a user cannot write another account's
+// identity (e.g. the admin-only address) into their profile. Fresh doc ids
+// throughout — the emulator persists state across tests.
+describe("profile-email consistency (audit H-M1)", () => {
+  const ADMIN_EMAIL = "altafraza7384@gmail.com";
+  it("owner CAN create a profile with email == own Auth email", async () => {
+    await assertSucceeds(setDoc(doc(env.authenticatedContext("pec1", { email: "pec1@example.com" }).firestore(), "users/pec1"), { email: "pec1@example.com", full_name: "A" }));
+  });
+  it("owner CANNOT create a profile with someone else's email (admin-only address)", async () => {
+    await assertFails(setDoc(doc(env.authenticatedContext("pec2", { email: "pec2@example.com" }).firestore(), "users/pec2"), { email: ADMIN_EMAIL, full_name: "A" }));
+  });
+  it("owner CANNOT create a profile with any email when the token has none", async () => {
+    await assertFails(setDoc(doc(env.authenticatedContext("pec3").firestore(), "users/pec3"), { email: "pec3@example.com" }));
+  });
+  it("owner CAN still create a profile with no email field (and with null when the token has none)", async () => {
+    await assertSucceeds(setDoc(doc(env.authenticatedContext("pec4").firestore(), "users/pec4"), { full_name: "A" }));
+    await assertSucceeds(setDoc(doc(env.authenticatedContext("pec5").firestore(), "users/pec5"), { email: null }));
+  });
+  it("owner CANNOT change their profile email to someone else's", async () => {
+    const db = env.authenticatedContext("pec6", { email: "pec6@example.com" }).firestore();
+    await assertSucceeds(setDoc(doc(db, "users/pec6"), { email: "pec6@example.com" }));
+    await assertFails(updateDoc(doc(db, "users/pec6"), { email: ADMIN_EMAIL }));
+  });
+  it("owner CAN still update other fields without touching email", async () => {
+    const db = env.authenticatedContext("pec7", { email: "pec7@example.com" }).firestore();
+    await assertSucceeds(setDoc(doc(db, "users/pec7"), { email: "pec7@example.com", full_name: "A" }));
+    await assertSucceeds(updateDoc(doc(db, "users/pec7"), { full_name: "B", vehicle_number: "MH12AB1234" }));
+  });
+  it("admin CAN still set any profile email (block/plan admin paths unaffected)", async () => {
+    const adb = env.authenticatedContext("adm", { admin: true }).firestore();
+    await assertSucceeds(setDoc(doc(env.authenticatedContext("pec8", { email: "pec8@example.com" }).firestore(), "users/pec8"), { email: "pec8@example.com" }));
+    await assertSucceeds(updateDoc(doc(adb, "users/pec8"), { email: "corrected@example.com" }));
+  });
+});
+
 // Car SOS request rules: no quotas (owner decision 2026-11-22 — no new
 // limits on any SOS, existing behaviour preserved). Covers the preserved
 // pre-existing behaviour plus the sos_request_details privacy hardening:
