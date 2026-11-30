@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   clearPendingPaymentAttempt,
   debtPaymentId,
+  debtTotalRepayable,
   loadPendingPaymentAttempts,
   newPaymentAttemptKey,
   paymentAttemptStorageKey,
@@ -26,6 +27,21 @@ describe("debtPaymentId / newPaymentAttemptKey", () => {
       expect(newPaymentAttemptKey()).not.toContain("/");
       expect(debtPaymentId("d1", newPaymentAttemptKey())).not.toContain("/");
     }
+  });
+});
+
+describe("interest-bearing loans (audit P0-4)", () => {
+  const loan = { principal: 1000, interest_rate: 12, tenure_months: 12, emi_amount: 88.85, total_paid: 0 };
+
+  it("total repayable is EMI x tenure, above principal", () => {
+    expect(debtTotalRepayable(loan)).toBe(1066.2);
+    expect(debtTotalRepayable({ principal: 1200, interest_rate: 0, tenure_months: 12, emi_amount: 100 })).toBe(1200);
+    expect(debtTotalRepayable({ principal: 1200 })).toBe(1200);
+  });
+
+  it("paying the principal does NOT complete the loan; paying the full repayable does", () => {
+    expect(planDebtPayment(loan, 1000).isFullyPaid).toBe(false);
+    expect(planDebtPayment({ ...loan, total_paid: 1000 }, 66.2).isFullyPaid).toBe(true);
   });
 });
 

@@ -17,6 +17,7 @@ import { useToast } from "@/hooks/use-toast";
 import { localToday } from "@/lib/budgets";
 import {
   clearPendingPaymentAttempt,
+  debtTotalRepayable,
   loadPendingPaymentAttempts,
   newPaymentAttemptKey,
   savePendingPaymentAttempt,
@@ -287,7 +288,7 @@ export default function DebtsPage() {
     }
     // Block overpayment: paying more than the remaining balance used to
     // store a negative "Remaining" (audit 2026-10-24).
-    const remaining = toAmount(debt.principal) - toAmount(debt.total_paid);
+    const remaining = debtTotalRepayable(debt) - toAmount(debt.total_paid);
     if (amount > remaining) {
       toast({ title: "Error", description: `Payment is more than the remaining amount (${formatINR(remaining)}).`, variant: "destructive" });
       setPayError(`Payment is more than the remaining amount (${formatINR(remaining)}).`);
@@ -409,7 +410,7 @@ export default function DebtsPage() {
     fetchDebts();
   };
 
-  const totalLiability = debts.reduce((s, d) => s + toAmount(d.principal) - toAmount(d.total_paid), 0);
+  const totalLiability = debts.reduce((s, d) => s + debtTotalRepayable(d) - toAmount(d.total_paid), 0);
   // Docs created before is_active was written at creation have no flag at
   // all; Supabase's column default made them active, so only an explicit
   // false means inactive.
@@ -538,7 +539,7 @@ export default function DebtsPage() {
           {debts.map((debt, i) => {
             // Docs created before creation-time defaults existed can lack
             // total_paid/principal entirely — coerce so nothing renders NaN.
-            const principalAmt = toAmount(debt.principal);
+            const principalAmt = debtTotalRepayable(debt);
             const paidAmt = toAmount(debt.total_paid);
             const remaining = principalAmt - paidAmt;
             const progress = principalAmt > 0 ? clampPercent((paidAmt / principalAmt) * 100) : 0;
