@@ -306,7 +306,7 @@ describe("createRazorpaySubscription lock lifecycle (mocked provider)", () => {
     expect(store.get(`subscriptions/${UID}`)!.checkoutLock).toBe(freshLock);
     // cleanup: op3 finishes the reuse path and releases its own lock.
     deferredCalls.find((d) => d.method === "GET" && d.path === "/subscriptions/sub_op2")!
-      .resolve({ ok: true, status: 200, json: async () => ({ id: "sub_op2", status: "created", plan_id: "plan_m_99" }) });
+      .resolve({ ok: true, status: 200, json: async () => ({ id: "sub_op2", status: "created", plan_id: "plan_m_99", start_at: Math.floor(Date.now() / 1000) + 5 * 86400 }) });
     steps = [["GET", "/plans/plan_m_99", [200, GOOD_PLAN]]];
     const r3 = await p3;
     expect((r3 as any).ok.subscriptionId).toBe("sub_op2");
@@ -390,3 +390,42 @@ describe("stale-lock cancel + reconciliation scoping (Muse review 2026-11-22)", 
     expect(store.get("subscription_plans/planAdmin1")).toBeUndefined();
   });
 });
+
+// Audit P1-6: the response carries the real first-debit date, and a stale
+// open checkout (start date passed or about to) is not reused.
+describe("createRazorpaySubscription first-debit date (audit P1-6)", () => {
+  const nowSec = () => Math.floor(Date.now() / 1000);
+  it("fresh checkout returns firstDebitAt = trial end (about 7 days ahead)", async () => {
+    steps = [
+      ["POST", "/plans", [200, { id: "plan_m_99" }]],
+      ["POST", "/subscriptions", [200, { id: "sub_new" }]],
+    ];
+    const res = await createSub();
+    expect(res.firstDebitAt).toBeGreaterThan(nowSec() + 6.9 * 86400);
+    expect(res.firstDebitAt).toBeLessThan(nowSec() + 7.1 * 86400);
+  });
+  it("reused checkout returns the EXISTING provider start date, not a fresh 7 days", async () => {
+    const start = nowSec() + 2 * 86400;
+    store.set(`subscriptions/${UID}`, { userId: UID, adminPlanId: "planAdmin1", planInterval: "monthly", razorpaySubscriptionId: "sub_open", status: "created" });
+    steps = [
+      ["GET", "/subscriptions/sub_open", [200, { id: "sub_open", status: "created", plan_id: "plan_m_99", start_at: start }]],
+      ["GET", "/plans/plan_m_99", [200, GOOD_PLAN]],
+    ];
+    const res = await createSub();
+    expect(res.subscriptionId).toBe("sub_open");
+    expect(res.firstDebitAt).toBe(start);
+  });
+  it("stale open checkout (start date passed) is not reused: replaced by a new one", async () => {
+    store.set(`subscriptions/${UID}`, { userId: UID, adminPlanId: "planAdmin1", planInterval: "monthly", razorpaySubscriptionId: "sub_old", status: "created" });
+    steps = [
+      ["GET", "/subscriptions/sub_old", [200, { id: "sub_old", status: "created", plan_id: "plan_m_99", start_at: nowSec() - 3600 }]],
+      ["POST", "/subscriptions/sub_old/cancel", [200, { id: "sub_old", status: "cancelled" }]],
+      ["POST", "/plans", [200, { id: "plan_m_99" }]],
+      ["POST", "/subscriptions", [200, { id: "sub_fresh" }]],
+    ];
+    const res = await createSub();
+    expect(res.subscriptionId).toBe("sub_fresh");
+    expect(res.firstDebitAt).toBeGreaterThan(nowSec() + 6.9 * 86400);
+  });
+});
+
