@@ -429,3 +429,40 @@ describe("createRazorpaySubscription first-debit date (audit P1-6)", () => {
   });
 });
 
+// Audit P1-7: an open 'created' checkout is reused only for the SAME admin
+// plan. Switching to another plan with the same interval and price must not
+// hand back the previous plan's subscription. Provider calls are mocked;
+// nothing touches a real payment or subscription.
+describe("createRazorpaySubscription plan reuse (audit P1-7)", () => {
+  const OPEN = (adminPlanId: string) => ({
+    userId: UID, adminPlanId, planInterval: "monthly", razorpayPlanId: "plan_m_99", amountPaise: 9900,
+    razorpaySubscriptionId: "sub_open", status: "created",
+  });
+  it("same plan: the open created checkout is reused, nothing new is created", async () => {
+    store.set(`subscriptions/${UID}`, OPEN("planAdmin1"));
+    steps = [
+      ["GET", "/subscriptions/sub_open", [200, { id: "sub_open", status: "created", plan_id: "plan_m_99", start_at: Math.floor(Date.now() / 1000) + 2 * 86400 }]],
+      ["GET", "/plans/plan_m_99", [200, GOOD_PLAN]],
+    ];
+    const res = await createSub();
+    expect(res.subscriptionId).toBe("sub_open");
+    expect(calls.some((c) => c.method === "POST")).toBe(false);
+  });
+  it("different plan, same interval and price: the old checkout is NOT reused; a new one is created for the chosen plan", async () => {
+    store.set("subscription_plans/planAdmin2", { ...PLAN_DOC });
+    store.set(`subscriptions/${UID}`, OPEN("planAdmin2"));
+    steps = [
+      ["GET", "/subscriptions/sub_open", [200, { id: "sub_open", status: "created", plan_id: "plan_m_99", start_at: Math.floor(Date.now() / 1000) + 2 * 86400 }]],
+      ["GET", "/plans/plan_m_99", [200, GOOD_PLAN]],
+      ["POST", "/subscriptions/sub_open/cancel", [200, { id: "sub_open", status: "cancelled" }]],
+      ["POST", "/plans", [200, { id: "plan_m_99_b" }]],
+      ["POST", "/subscriptions", [200, { id: "sub_for_plan1" }]],
+    ];
+    const res = await createSub(); // REQ() asks for planAdmin1
+    expect(res.subscriptionId).toBe("sub_for_plan1");
+    const doc = store.get(`subscriptions/${UID}`)!;
+    expect(doc.adminPlanId).toBe("planAdmin1");
+    expect(doc.razorpaySubscriptionId).toBe("sub_for_plan1");
+  });
+});
+
