@@ -21,6 +21,7 @@ type Mechanic = {
   phone?: string | null;
   phoneVerified?: boolean | null;
   phoneVerifiedAt?: string | null;
+  verifiedPhone?: string | null;
   categories?: string[] | null;
   isOnline?: boolean | null;
   status?: string | null;
@@ -191,7 +192,11 @@ export default function AdminMechanicsPage() {
 
   const verifyPhone = (m: Mechanic) => {
     updateMechanic.mutate(
-      { id: m.id, patch: { phoneVerified: true, phoneVerifiedAt: new Date().toISOString() } },
+      // Tie verification to THIS phone number (audit H-M4): rules and the
+      // SOS push filter count phoneVerified only when the mechanic's
+      // current phone still equals verifiedPhone, so a later phone change
+      // revokes eligibility immediately, with no window.
+      { id: m.id, patch: { phoneVerified: true, phoneVerifiedAt: new Date().toISOString(), verifiedPhone: m.phone ?? null } },
       {
         onSuccess: () => {
           toast.success("Phone verified");

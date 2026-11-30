@@ -22,6 +22,8 @@ type MechanicData = {
   serviceRadiusKm?: unknown;
   fcmToken?: unknown;
   phoneVerified?: unknown;
+  phone?: unknown;
+  verifiedPhone?: unknown;
 };
 
 function haversineKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
@@ -45,6 +47,10 @@ function mechanicMatches(m: MechanicData, r: SosRequestData): boolean {
   if (m.isOnline !== true) return false;
   if (m.status === "held") return false;
   if (m.phoneVerified !== true) return false;
+  // Audit H-M4: verification counts only for the phone the admin
+  // verified — a changed number must stop receiving SOS pushes
+  // immediately, not after the clearing trigger runs.
+  if (typeof m.verifiedPhone !== "string" || m.verifiedPhone !== m.phone) return false;
   const normalizedCategory = normalizeCategory(r.category);
     if (normalizedCategory === null) return false;
   const cats = Array.isArray(m.categories) ? (m.categories as unknown[]) : [];
