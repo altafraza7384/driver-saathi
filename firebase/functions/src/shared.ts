@@ -101,7 +101,27 @@ function toDate(v: unknown): Date | null {
   return null;
 }
 
+const LIVE_SOS_STATUSES = ["pending", "accepted", "onway", "arrived"];
+
+/**
+ * An account that is the assigned mechanic on a driver's live SOS must not be
+ * deleted: the driver would be left assigned to a profile that no longer
+ * exists (audit P0-1). Same check adminDeleteMechanic already does. Callers
+ * run this BEFORE any side effect (subscription cancel, data delete).
+ */
+export async function assertNoLiveMechanicAssignment(uid: string): Promise<void> {
+  const mine = await db.collection("sos_requests").where("mechanicId", "==", uid).get();
+  const live = mine.docs.some((d) => LIVE_SOS_STATUSES.includes(d.get("status") ?? ""));
+  if (live) {
+    throw new HttpsError(
+      "failed-precondition",
+      "This account is handling a live SOS request. Finish or cancel it before deleting the account.",
+    );
+  }
+}
+
 export async function deleteUserData(uid: string): Promise<void> {
+  await assertNoLiveMechanicAssignment(uid);
   for (const c of USER_COLLECTIONS) await db.recursiveDelete(db.collection(`users/${uid}/${c}`));
   // Top-level collections keyed by owner: without this, account delete
   // left insurance leads (phone/vehicle) and SOS requests/details
