@@ -104,7 +104,8 @@ export function SubscriptionPlansCard() {
   // server verifies the subscription — the Checkout callback alone is
   // never trusted.
   async function startTrial(plan: Plan) {
-    if (!user || paying) return;
+    // Free plans are informational: they never enter paid checkout (audit P1-12).
+    if (!user || paying || !(Number(plan.price_inr) > 0)) return;
     setPaying(true);
     setPayMsg(null);
     try {
@@ -350,6 +351,7 @@ export function SubscriptionPlansCard() {
           <DialogContent className="max-w-sm overflow-hidden p-0">
             {selected && (() => {
               const price = Number(selected.price_inr);
+              const isFree = !(price > 0);
               const mrp = mrpFor(selected);
               const per = perFor(selected);
               return (
@@ -373,6 +375,8 @@ export function SubscriptionPlansCard() {
                     {price > 0 && (
                       <p className="text-base font-bold text-primary">{t("plans.perDay", { price: perDayFor(selected) })}</p>
                     )}
+                    {!isFree && (
+                      <>
                     <p>
                       <span className="rounded-full bg-green-100 px-3 py-1 text-sm font-bold text-green-800">✨ {t("plans.trialBadge", { days: TRIAL_DAYS })}</span>
                     </p>
@@ -385,7 +389,11 @@ export function SubscriptionPlansCard() {
                       <p className="mt-1 font-mono text-3xl font-bold tabular-nums text-red-600">{countdown}</p>
                       <p className="text-xs text-muted-foreground">{t("plans.endsTonight")}</p>
                     </div>
-                    {isTrial ? (
+                      </>
+                    )}
+                    {isFree ? (
+                      <p className="text-sm font-semibold text-primary">{t("plans.freeInfo")}</p>
+                    ) : isTrial ? (
                       <p className="text-sm font-semibold text-primary">
                         {isSubTrial && subPlanName ? t("plans.onSubTrial", { plan: subPlanName }) : trialState.kind === "trial" ? t("trial.daysLeft", { days: trialState.daysLeft }) : null}
                       </p>

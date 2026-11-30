@@ -63,6 +63,28 @@ export function saveChatHistory(key: string, msgs: readonly ChatMsg[], now: numb
   }
 }
 
+/** localStorage key prefixes used by the Assistant and Finance AI chats (per account). */
+export const CHAT_KEY_PREFIXES = ["ds-assistant-chat", "ds-finance-chat"] as const;
+
+/**
+ * Remove every stored chat history (all accounts) from this browser. Called
+ * on logout and account deletion so plain-text chat does not outlive the
+ * session, which also enforces the 24 h retention on a device that is
+ * never opened again.
+ */
+export function clearAllChatHistory(): void {
+  try {
+    const keys: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && CHAT_KEY_PREFIXES.some((p) => k.startsWith(p))) keys.push(k);
+    }
+    keys.forEach((k) => localStorage.removeItem(k));
+  } catch {
+    // Storage unavailable: nothing to clear.
+  }
+}
+
 // What the AI functions accept (firebase/functions/src/ai.ts `Msgs`, and the
 // Supabase chat function): at most 20 messages, each at most 4000 chars, at
 // most 20000 chars in total — anything more is refused as "Invalid messages".
