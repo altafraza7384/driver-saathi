@@ -306,7 +306,7 @@ export const createRazorpaySubscription = onCall(
               { merge: true },
             );
           });
-          return { subscriptionId: adoptedId, keyId: RAZORPAY_KEY_ID.value(), testMode: testMode(), trialDays: TRIAL_DAYS };
+          return { subscriptionId: adoptedId, keyId: RAZORPAY_KEY_ID.value(), testMode: testMode(), trialDays: TRIAL_DAYS, firstDebitAt: adoptedStart };
         }
       }
       // Reuse an open created subscription instead of creating a new one on every tap.
@@ -323,7 +323,14 @@ export const createRazorpaySubscription = onCall(
           if (!ended && existingStatus === "cancelling") {
             throw new HttpsError("failed-precondition", "Cancellation is scheduled. Wait for the current subscription to end.");
           }
-          if (currentStatus === "created" && asString(existing.planInterval) === interval
+          // An open checkout is reusable only while its provider start date is
+          // still ahead. A checkout whose start date has passed (or is about
+          // to) is stale: it falls through to the cancel-and-recreate path
+          // below, so the user never gets a deadline older than the one shown
+          // (audit P1-6).
+          const currentStartAt = typeof current.start_at === "number" ? current.start_at : null;
+          const startStillAhead = currentStartAt !== null && currentStartAt > Math.floor(Date.now() / 1000) + 3600;
+          if (currentStatus === "created" && startStillAhead && asString(existing.planInterval) === interval
             && asString(existing.adminPlanId) === adminPlanId) {
             const providerPlanId = asString(current.plan_id);
             if (!providerPlanId) throw new HttpsError("internal", "Could not verify the existing subscription price");
@@ -336,6 +343,8 @@ export const createRazorpaySubscription = onCall(
                 keyId: RAZORPAY_KEY_ID.value(),
                 testMode: testMode(),
                 trialDays: TRIAL_DAYS,
+                // The real first-debit date of THIS checkout (provider start_at).
+                firstDebitAt: currentStartAt,
               };
             }
           }
@@ -401,7 +410,7 @@ export const createRazorpaySubscription = onCall(
           { merge: true },
         );
       });
-      return { subscriptionId, keyId: RAZORPAY_KEY_ID.value(), testMode: testMode(), trialDays: TRIAL_DAYS };
+      return { subscriptionId, keyId: RAZORPAY_KEY_ID.value(), testMode: testMode(), trialDays: TRIAL_DAYS, firstDebitAt: startAt };
     } catch (error) {
       if (creationSubmitted) {
         console.error("Checkout requires reconciliation", { uid, operationId });
