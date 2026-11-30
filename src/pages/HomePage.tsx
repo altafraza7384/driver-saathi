@@ -9,6 +9,7 @@ import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useI18n } from "@/lib/i18n";
 import { formatINR, toAmount, clampPercent } from "@/lib/currency";
+import { debtTotalRepayable } from "@/lib/debts";
 import { useAuth } from "@/hooks/useAuth";
 import { useQuery } from "@tanstack/react-query";
 import { db } from "@/lib/backend";
@@ -265,7 +266,7 @@ export default function HomePage() {
               // Debt docs can lack total_paid (it was a Supabase column
               // default, never written by the Firestore-era form) — coerce
               // every operand so the widget can never render ₹NaN.
-              const principalAmt = toAmount(debt.principal);
+              const principalAmt = debtTotalRepayable(debt);
               const paidAmt = toAmount(debt.total_paid);
               const paidPercent = principalAmt > 0 ? clampPercent((paidAmt / principalAmt) * 100) : 0;
               const remaining = Math.max(principalAmt - paidAmt, 0);
