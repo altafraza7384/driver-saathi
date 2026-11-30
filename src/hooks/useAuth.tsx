@@ -107,16 +107,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // preserved-writes ledger (round 2) record the departing user when
     // their writes are pending, so a later user's clean logout cannot
     // clear the cache while those writes are still unsynced.
-    await performSignOut({
+    const result = await performSignOut({
       firestore:
         BACKEND === "firebase"
           ? { db: firebaseDb, departingUid: user?.id ?? null }
           : null,
+      // The adapter reports failure as { error }, not a throw. Turn it
+      // into a throw so performSignOut tries the local fallback and only
+      // reports signedOut when the session really ended (audit P1-3).
       signOutAuth: async () => {
-        await db.auth.signOut();
+        const { error } = await db.auth.signOut();
+        if (error) throw error;
       },
       signOutAuthLocal: async () => {
-        await db.auth.signOut({ scope: "local" });
+        const { error } = await db.auth.signOut({ scope: "local" });
+        if (error) throw error;
       },
       cancelQueries: () => {
         queryClient.cancelQueries();
@@ -132,6 +137,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         );
       },
     });
+    // Callers navigate to /auth after this resolves, so a failed sign-out
+    // must reject instead of looking like success.
+    if (!result.signedOut) throw new Error("Could not log out. Check your connection and try again.");
   };
 
   return <AuthContext.Provider value={{ user, session, loading, signOut }}>{children}</AuthContext.Provider>;
