@@ -282,9 +282,9 @@ export default function TransactionsPage() {
         <DialogContent>
           <DialogHeader><DialogTitle>{t("tx.editTransaction")}</DialogTitle></DialogHeader>
           <div className="space-y-4">
-            <div className="space-y-2"><Label>{t("common.amount")} (₹)</Label><Input type="number" value={editAmount} onChange={(e) => setEditAmount(e.target.value)} min="1" /></div>
-            <div className="space-y-2"><Label>{t("common.category")}</Label><Select value={editCategory} onValueChange={setEditCategory}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{categoryOptions.map((c) => (<SelectItem key={c} value={c}>{categoryLabel(t, c)}</SelectItem>))}</SelectContent></Select></div>
-            <div className="space-y-2"><Label>{t("common.description")}</Label><Input value={editDescription} onChange={(e) => setEditDescription(e.target.value)} placeholder={t("common.optional")} /></div>
+            <div className="space-y-2"><Label htmlFor="tx-edit-amount">{t("common.amount")} (₹)</Label><Input id="tx-edit-amount" type="number" value={editAmount} onChange={(e) => setEditAmount(e.target.value)} min="1" /></div>
+            <div className="space-y-2"><Label htmlFor="tx-edit-category">{t("common.category")}</Label><Select value={editCategory} onValueChange={setEditCategory}><SelectTrigger id="tx-edit-category"><SelectValue /></SelectTrigger><SelectContent>{categoryOptions.map((c) => (<SelectItem key={c} value={c}>{categoryLabel(t, c)}</SelectItem>))}</SelectContent></Select></div>
+            <div className="space-y-2"><Label htmlFor="tx-edit-description">{t("common.description")}</Label><Input id="tx-edit-description" value={editDescription} onChange={(e) => setEditDescription(e.target.value)} placeholder={t("common.optional")} /></div>
             <div className="space-y-2"><Label htmlFor="tx-edit-date">{t("common.date")}</Label><DatePicker id="tx-edit-date" label={t("common.date")} value={editDate} onChange={setEditDate} /></div>
             <Button className="w-full" onClick={handleUpdate} disabled={saving}>{saving ? t("common.saving") : t("tx.updateTransaction")}</Button>
           </div>
