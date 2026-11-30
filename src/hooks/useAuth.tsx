@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useRef, useState, ReactNode } fro
 import { useQueryClient } from "@tanstack/react-query";
 import { BACKEND, db } from "@/lib/backend";
 import { firebaseDb } from "@/integrations/firebase/client";
+import { clearAllChatHistory } from "@/lib/chatHistory";
 import { performSignOut } from "@/integrations/firebase/signOutFlow";
 import type { User, Session } from "@supabase/supabase-js";
 
@@ -118,10 +119,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       signOutAuth: async () => {
         const { error } = await db.auth.signOut();
         if (error) throw error;
+        clearAllChatHistory();
       },
       signOutAuthLocal: async () => {
         const { error } = await db.auth.signOut({ scope: "local" });
         if (error) throw error;
+        clearAllChatHistory();
       },
       cancelQueries: () => {
         queryClient.cancelQueries();
