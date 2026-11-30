@@ -245,4 +245,22 @@ describe("Car SOS request rules (no quotas)", () => {
     await assertSucceeds(updateDoc(doc(env.authenticatedContext("mech1").firestore(), `sos_requests/${id}`),
       { status: "accepted", mechanicId: "mech1", mechanicName: "M", mechanicPhone: "9876543210" }));
   });
+  // Audit H-M3: cancelled/completed are terminal; a mechanic cannot revive them.
+  it("mechanic CAN move an active job forward", async () => {
+    const id = fresh();
+    await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), `sos_requests/${id}`), sosPayload(id, { status: "accepted", mechanicId: "mech1", mechanicName: "M", mechanicPhone: "9876543210" })));
+    await assertSucceeds(updateDoc(doc(env.authenticatedContext("mech1").firestore(), `sos_requests/${id}`), { status: "onway" }));
+  });
+  it("mechanic CANNOT revive a cancelled job", async () => {
+    const id = fresh();
+    await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), `sos_requests/${id}`), sosPayload(id, { status: "cancelled", mechanicId: "mech1" })));
+    await assertFails(updateDoc(doc(env.authenticatedContext("mech1").firestore(), `sos_requests/${id}`), { status: "onway" }));
+    await assertFails(updateDoc(doc(env.authenticatedContext("mech1").firestore(), `sos_requests/${id}`), { status: "completed" }));
+  });
+  it("mechanic CANNOT revive a completed job", async () => {
+    const id = fresh();
+    await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), `sos_requests/${id}`), sosPayload(id, { status: "completed", mechanicId: "mech1" })));
+    await assertFails(updateDoc(doc(env.authenticatedContext("mech1").firestore(), `sos_requests/${id}`), { status: "onway" }));
+    await assertFails(updateDoc(doc(env.authenticatedContext("mech1").firestore(), `sos_requests/${id}`), { status: "arrived" }));
+  });
 });
