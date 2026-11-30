@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import {
+  clearAllChatHistory,
   CHAT_MAX_AGE_MS,
   CHAT_MAX_MESSAGES,
   loadChatHistory,
@@ -121,5 +122,20 @@ describe("toApiMessages", () => {
     expect(api.every((m) => m.content.length <= 4000)).toBe(true);
     expect(api.reduce((s, m) => s + m.content.length, 0)).toBeLessThanOrEqual(20000);
     expect(api).toHaveLength(5);
+  });
+});
+
+describe("clearAllChatHistory", () => {
+  it("removes every account's assistant and finance chat, keeps other keys", () => {
+    localStorage.clear();
+    localStorage.setItem("ds-assistant-chat:u1", "[]");
+    localStorage.setItem("ds-finance-chat:u1", "[]");
+    localStorage.setItem("ds-assistant-chat:u2", "[]");
+    localStorage.setItem("other-key", "keep");
+    clearAllChatHistory();
+    expect(localStorage.getItem("ds-assistant-chat:u1")).toBeNull();
+    expect(localStorage.getItem("ds-finance-chat:u1")).toBeNull();
+    expect(localStorage.getItem("ds-assistant-chat:u2")).toBeNull();
+    expect(localStorage.getItem("other-key")).toBe("keep");
   });
 });
