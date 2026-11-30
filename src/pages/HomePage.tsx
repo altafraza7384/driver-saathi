@@ -82,7 +82,7 @@ export default function HomePage() {
   const { data: profile, isLoading: profileLoading, isError: profileError, refetch: refetchProfile } = useQuery({
     queryKey: ["profile"],
     queryFn: async () => {
-      const { data } = await db.from("profiles").select("full_name").eq("user_id", user!.id).single();
+      const { data } = await db.from("profiles").select("*").eq("user_id", user!.id).single();
       return data;
     },
     enabled: !!user,
