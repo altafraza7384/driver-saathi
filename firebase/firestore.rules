@@ -263,6 +263,15 @@ service cloud.firestore {
         // The public doc must never carry phone/exact coords (audit
         // 2026-10-24 hardening; the app never writes them here).
         && !request.resource.data.keys().hasAny(['driverPhone', 'phone', 'exactLat', 'exactLng'])
+        // Assignment and reputation fields belong to later transitions:
+        // at creation they must be absent or null, so a driver cannot
+        // forge a mechanic assignment or a rating (audit H-M2). The app
+        // writes them explicitly as null, so null must stay allowed.
+        && request.resource.data.get('mechanicId', null) == null
+        && request.resource.data.get('mechanicName', null) == null
+        && request.resource.data.get('mechanicPhone', null) == null
+        && request.resource.data.get('rating', null) == null
+        && request.resource.data.get('cancelReason', null) == null
         && request.resource.data.category in ['car', 'battery', 'towing', 'other', 'custom']
         && isValidApproxLat(request.resource.data.get('approxLat', null))
         && isValidApproxLng(request.resource.data.get('approxLng', null));
@@ -285,8 +294,19 @@ service cloud.firestore {
         // adds updated_at to every update).
         (resource.data.driverId == request.auth.uid
           && request.resource.data.driverId == request.auth.uid
+          // Ratings are bounded: null, or a number from 1 to 5 (audit
+          // H-M2) — no out-of-range or non-numeric reputation values.
+          && (request.resource.data.get('rating', null) == null
+            || (request.resource.data.get('rating', null) is number
+              && request.resource.data.rating >= 1
+              && request.resource.data.rating <= 5))
           && ((notUnverified()
-            && request.resource.data.status in ['cancelled', 'completed']
+            // Completed only from a genuinely assigned, active job — a
+            // pending request with no mechanic can never become a rated
+            // completion (audit H-M2). Cancel stays open from any state.
+            && ((request.resource.data.status == 'completed'
+              && resource.data.status in ['accepted', 'onway', 'arrived'])
+              || request.resource.data.status == 'cancelled')
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'rating', 'updated_at']))
             // Narrow closure for unverified users (2026-11-22): they may
             // CANCEL their own existing request and nothing else - status
