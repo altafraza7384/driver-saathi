@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { useNavigate } from "react-router-dom";
 import { Store, FileText, Users, LayoutDashboard, LogOut, CreditCard, Tag, Wrench, Siren, Shield, Megaphone } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
+import { toast } from "sonner";
 
 export default function AdminDashboard() {
   const navigate = useNavigate();
@@ -93,7 +94,7 @@ export default function AdminDashboard() {
           <LayoutDashboard className="h-6 w-6 text-primary" />
           <h1 className="text-2xl font-bold">Admin Panel</h1>
         </div>
-        <Button variant="ghost" size="sm" onClick={() => { signOut(); navigate("/auth"); }}>
+        <Button variant="ghost" size="sm" onClick={() => { signOut().then(() => navigate("/auth"), () => toast.error("Could not log out. Check your connection and try again.")); }}>
           <LogOut className="h-4 w-4 mr-1" /> Logout
         </Button>
       </div>

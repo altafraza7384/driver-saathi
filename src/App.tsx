@@ -89,6 +89,7 @@ function BootScreen() {
 function BlockedScreen() {
   const { signOut } = useAuth();
   const { t } = useI18n();
+  const { toast } = useToast();
   const navigate = useNavigate();
   return (
     <div className="flex min-h-screen items-center justify-center bg-background p-4">
@@ -97,7 +98,7 @@ function BlockedScreen() {
         <p className="text-sm text-muted-foreground">{t("blocked.message")}</p>
         <button
           className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground"
-          onClick={() => { signOut(); navigate("/auth"); }}
+          onClick={() => { signOut().then(() => navigate("/auth"), () => toast({ title: "Could not log out. Check your connection and try again.", variant: "destructive" })); }}
         >
           {t("auth.logout")}
         </button>
@@ -164,7 +165,7 @@ function VerifyEmailScreen() {
             </button>
             <button
               className="w-full rounded-md px-4 py-2 text-sm font-medium text-primary hover:underline"
-              onClick={() => { signOut(); navigate("/auth"); }}
+              onClick={() => { signOut().then(() => navigate("/auth"), () => toast({ title: "Could not log out. Check your connection and try again.", variant: "destructive" })); }}
             >
               {t("auth.logout")}
             </button>

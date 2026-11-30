@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { db } from "@/lib/backend";
 import { Navigate, Outlet, useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
+import { toast } from "sonner";
 
 export default function AdminLayout() {
   const { user, loading, signOut } = useAuth();
@@ -39,8 +40,12 @@ export default function AdminLayout() {
           <Button
             variant="outline"
             onClick={async () => {
-              await signOut();
-              navigate("/auth");
+              try {
+                await signOut();
+                navigate("/auth");
+              } catch {
+                toast.error("Could not log out. Check your connection and try again.");
+              }
             }}
           >
             Sign Out
