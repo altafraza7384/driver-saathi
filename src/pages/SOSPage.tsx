@@ -143,9 +143,9 @@ export default function SOSPage() {
           <DialogContent>
             <DialogHeader><DialogTitle>{t("sos.addContact")}</DialogTitle></DialogHeader>
             <div className="space-y-3">
-              <div><Label>{t("sos.name")}</Label><Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></div>
-              <div><Label>{t("sos.phone")}</Label><Input type="tel" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} placeholder="+91 9876543210" /></div>
-              <div><Label>{t("sos.relationship")}</Label><Input value={form.relationship} onChange={(e) => setForm({ ...form, relationship: e.target.value })} /></div>
+              <div><Label htmlFor="sos-contact-name">{t("sos.name")}</Label><Input id="sos-contact-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></div>
+              <div><Label htmlFor="sos-contact-phone">{t("sos.phone")}</Label><Input id="sos-contact-phone" type="tel" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} placeholder="+91 9876543210" /></div>
+              <div><Label htmlFor="sos-contact-relationship">{t("sos.relationship")}</Label><Input id="sos-contact-relationship" value={form.relationship} onChange={(e) => setForm({ ...form, relationship: e.target.value })} /></div>
               <Button className="w-full" onClick={() => addMutation.mutate()} disabled={!form.name || !form.phone || addMutation.isPending}>{addMutation.isPending ? t("common.saving") : t("common.save")}</Button>
             </div>
           </DialogContent>
