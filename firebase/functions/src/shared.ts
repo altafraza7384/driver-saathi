@@ -20,6 +20,16 @@ export function requireUser(req: CallableRequest): string {
   return req.auth.uid;
 }
 
+// Permanent actions need a login that happened recently (audit S-M2). The
+// ID token's auth_time is the last real sign-in, not the last token refresh.
+export const RECENT_LOGIN_SECONDS = 5 * 60;
+export function requireRecentLogin(req: CallableRequest, nowMs: number = Date.now()): void {
+  const authTime = req.auth?.token?.auth_time;
+  if (typeof authTime !== "number" || nowMs / 1000 - authTime > RECENT_LOGIN_SECONDS) {
+    throw new HttpsError("failed-precondition", "Recent login required. Log out, log in again, then retry.");
+  }
+}
+
 // Driver email/password and Google flows require verified email. Keep the
 // generic guard available for the separate phone-authenticated mechanic app.
 export function requireVerifiedDriver(req: CallableRequest): string {
