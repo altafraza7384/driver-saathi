@@ -241,8 +241,35 @@ describe("Car SOS request rules (no quotas)", () => {
   it("registered mechanic CAN still accept a pending request", async () => {
     const id = fresh();
     await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), `sos_requests/${id}`), sosPayload(id)));
-    await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), "mechanics/mech1"), { name: "M", categories: ["car"], phoneVerified: true }));
+    await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), "mechanics/mech1"), { name: "M", categories: ["car"], phone: "9876543210", phoneVerified: true, verifiedPhone: "9876543210" }));
     await assertSucceeds(updateDoc(doc(env.authenticatedContext("mech1").firestore(), `sos_requests/${id}`),
       { status: "accepted", mechanicId: "mech1", mechanicName: "M", mechanicPhone: "9876543210" }));
+  });
+  // Audit H-M4: verification is tied to the verified phone value.
+  it("mechanic whose phone CHANGED since verification CANNOT accept a request (no carry-over window)", async () => {
+    const id = fresh();
+    await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), `sos_requests/${id}`), sosPayload(id)));
+    await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), "mechanics/mech1"), { name: "M", categories: ["car"], phone: "9000000000", phoneVerified: true, verifiedPhone: "9876543210" }));
+    await assertFails(updateDoc(doc(env.authenticatedContext("mech1").firestore(), `sos_requests/${id}`),
+      { status: "accepted", mechanicId: "mech1", mechanicName: "M", mechanicPhone: "9000000000" }));
+  });
+  it("legacy mechanic (phoneVerified without verifiedPhone) CANNOT accept until re-verified", async () => {
+    const id = fresh();
+    await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), `sos_requests/${id}`), sosPayload(id)));
+    await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), "mechanics/mech1"), { name: "M", categories: ["car"], phone: "9876543210", phoneVerified: true }));
+    await assertFails(updateDoc(doc(env.authenticatedContext("mech1").firestore(), `sos_requests/${id}`),
+      { status: "accepted", mechanicId: "mech1", mechanicName: "M", mechanicPhone: "9876543210" }));
+  });
+  it("mechanic whose phone changed CANNOT read pending requests either", async () => {
+    const id = fresh();
+    await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), `sos_requests/${id}`), sosPayload(id)));
+    await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), "mechanics/mech1"), { name: "M", categories: ["car"], phone: "9000000000", phoneVerified: true, verifiedPhone: "9876543210" }));
+    await assertFails(getDoc(doc(env.authenticatedContext("mech1").firestore(), `sos_requests/${id}`)));
+  });
+  it("mechanic CANNOT write verifiedPhone on create or update, but CAN change phone", async () => {
+    await assertFails(setDoc(doc(env.authenticatedContext("mech9").firestore(), "mechanics/mech9"), { name: "M", verifiedPhone: "9876543210" }));
+    await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), "mechanics/mech9"), { name: "M", phone: "9876543210", phoneVerified: true, verifiedPhone: "9876543210" }));
+    await assertFails(updateDoc(doc(env.authenticatedContext("mech9").firestore(), "mechanics/mech9"), { verifiedPhone: "9000000000" }));
+    await assertSucceeds(updateDoc(doc(env.authenticatedContext("mech9").firestore(), "mechanics/mech9"), { phone: "9000000000" }));
   });
 });
