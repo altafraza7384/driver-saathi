@@ -110,6 +110,40 @@ export function debtTotalRepayable(debt: {
   return principal;
 }
 
+/**
+ * Money COMPARISONS are done in integer paise, never floating rupees
+ * (audit L-M1): in floats, 1000 - 900.10 is 99.89999999999998, so the
+ * exact ₹99.90 final payment compared "more than the remaining
+ * amount" and was rejected, and a final payment could also fail the
+ * fully-paid check. `toPaise` rounds a rupee amount to the nearest
+ * paise; every remaining / overpayment / fully-paid decision goes
+ * through it.
+ */
+export function toPaise(rupees: number): number {
+  return Math.round(toAmount(rupees) * 100);
+}
+
+/** Total the borrower must repay, in integer paise. */
+export function debtTotalRepayablePaise(debt: {
+  principal: number;
+  interest_rate?: number | null;
+  tenure_months?: number | null;
+  emi_amount?: number | null;
+}): number {
+  return toPaise(debtTotalRepayable(debt));
+}
+
+/** Balance still owed, in integer paise (never negative). */
+export function debtRemainingPaise(debt: {
+  principal: number;
+  total_paid: number;
+  interest_rate?: number | null;
+  tenure_months?: number | null;
+  emi_amount?: number | null;
+}): number {
+  return Math.max(0, debtTotalRepayablePaise(debt) - toPaise(debt.total_paid));
+}
+
 /** Balance outcome of recording `amount` against a debt. */
 export function planDebtPayment(
   debt: {
@@ -121,8 +155,11 @@ export function planDebtPayment(
   },
   amount: number,
 ): { newTotalPaid: number; isFullyPaid: boolean } {
-  const newTotalPaid = toAmount(debt.total_paid) + amount;
-  return { newTotalPaid, isFullyPaid: newTotalPaid >= debtTotalRepayable(debt) };
+  const newTotalPaidPaise = toPaise(debt.total_paid) + toPaise(amount);
+  return {
+    newTotalPaid: newTotalPaidPaise / 100,
+    isFullyPaid: newTotalPaidPaise >= debtTotalRepayablePaise(debt),
+  };
 }
 
 /* --------------------- durable per-attempt payment registry --------------------- */
