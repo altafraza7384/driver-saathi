@@ -113,6 +113,19 @@ service cloud.firestore {
     // as null, same as the app writing null.
     function isValidApproxLat(v) { return v == null || (v is number && v >= -90 && v <= 90); }
     function isValidApproxLng(v) { return v == null || (v is number && v >= -180 && v <= 180); }
+    // Verification is tied to the VERIFIED phone value (audit H-M4):
+    // phoneVerified counts only when the mechanic's CURRENT phone still
+    // equals the phone the admin verified, so a phone change revokes
+    // eligibility immediately — no window where a new number carries the
+    // old verification. (The background trigger still clears the flag so
+    // the admin panel shows "Pending" promptly.) Legacy verified docs
+    // have no verifiedPhone and need one admin re-verify.
+    function mechanicPhoneCurrentlyVerified(mechanicId) {
+      return get(/databases/$(database)/documents/mechanics/$(mechanicId)).data.get('phoneVerified', false) == true
+        && get(/databases/$(database)/documents/mechanics/$(mechanicId)).data.get('verifiedPhone', null) != null
+        && get(/databases/$(database)/documents/mechanics/$(mechanicId)).data.get('phone', null)
+          == get(/databases/$(database)/documents/mechanics/$(mechanicId)).data.get('verifiedPhone', null);
+    }
     // The mechanic must serve the request's category. Legacy mechanic docs
     // may carry 'mechanic' (old name for 'car'); 'tyre' never appears in
     // requests any more, so it needs no mapping here. Callers must check
@@ -274,7 +287,7 @@ service cloud.firestore {
             // list stranded drivers' approx locations).
             || (resource.data.status == 'pending'
               && exists(/databases/$(database)/documents/mechanics/$(request.auth.uid))
-             && get(/databases/$(database)/documents/mechanics/$(request.auth.uid)).data.get('phoneVerified', false) == true)
+             && mechanicPhoneCurrentlyVerified(request.auth.uid))
             // Assigned mechanic: without this branch an accepted job
             // vanished from the mechanic's Jobs page (audit 2026-10-24).
             || resource.data.mechanicId == request.auth.uid))
@@ -307,7 +320,7 @@ service cloud.firestore {
           && request.resource.data.driverId == resource.data.driverId
           && exists(/databases/$(database)/documents/mechanics/$(request.auth.uid))
           && get(/databases/$(database)/documents/mechanics/$(request.auth.uid)).data.get('status', '') != 'held'
-             && get(/databases/$(database)/documents/mechanics/$(request.auth.uid)).data.get('phoneVerified', false) == true
+             && mechanicPhoneCurrentlyVerified(request.auth.uid)
           && mechanicServesCategory(request.auth.uid, resource.data.category)
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'mechanicId', 'mechanicName', 'mechanicPhone']))
         // Assigned mechanic: move the job forward.
@@ -357,14 +370,14 @@ service cloud.firestore {
     // mechanic can never clear their own strikes or unhold themselves.
     match /mechanics/{mechanicId} {
       allow create: if signedIn() && notBlocked() && mechanicId == request.auth.uid
-        && !request.resource.data.keys().hasAny(['status', 'warnings', 'warning_history', 'held_at', 'held_reason', 'isVerified', 'phoneVerified', 'phoneVerifiedAt']);
+        && !request.resource.data.keys().hasAny(['status', 'warnings', 'warning_history', 'held_at', 'held_reason', 'isVerified', 'phoneVerified', 'phoneVerifiedAt', 'verifiedPhone']);
       allow read: if signedIn() && ((mechanicId == request.auth.uid && notBlocked()) || isAdmin());
       // update: only CHANGED fields are checked (diff().affectedKeys()) —
       // the merged document of a held mechanic always contains status, so
       // the old whole-document check locked held mechanics out of ALL
       // profile edits, not just status changes.
       allow update: if (signedIn() && notBlocked() && mechanicId == request.auth.uid
-        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['status', 'warnings', 'warning_history', 'held_at', 'held_reason', 'isVerified', 'phoneVerified', 'phoneVerifiedAt']))
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['status', 'warnings', 'warning_history', 'held_at', 'held_reason', 'isVerified', 'phoneVerified', 'phoneVerifiedAt', 'verifiedPhone']))
         || isAdmin();
       allow delete: if false;
     }
