@@ -68,7 +68,7 @@ import { httpsCallable } from "firebase/functions";
 import { firebaseAuth, firebaseDb, firebaseStorage, firebaseFunctions, isLogoutWriteGateClosed } from "./client";
 import { isAdminOnlyAccount } from "@/lib/admin-only";
 import { formatINR, toAmount } from "@/lib/currency";
-import { debtPaymentId } from "@/lib/debts";
+import { debtPaymentId, debtTotalRepayable } from "@/lib/debts";
 
 /* ---------------------------------- errors --------------------------------- */
 
@@ -1170,7 +1170,12 @@ export async function recordDebtPaymentInTransaction(args: {
     }
     const paymentSnap = await tx.get(paymentRef);
     const data = debtSnap.data() as Record<string, unknown>;
-    const principal = toAmount(data.principal);
+    const principal = debtTotalRepayable({
+      principal: toAmount(data.principal),
+      interest_rate: toAmount(data.interest_rate),
+      tenure_months: toAmount(data.tenure_months),
+      emi_amount: toAmount(data.emi_amount),
+    });
     const totalPaid = toAmount(data.total_paid);
     if (paymentSnap.exists()) {
       // Same attempt already committed: the balance already includes
