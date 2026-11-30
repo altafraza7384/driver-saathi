@@ -35,7 +35,7 @@ export const razorpayWebhook = onRequest({ region: REGION, secrets: [RAZORPAY_WE
   // Fallback: when Razorpay omits the event-id header, hash the raw body so a
   // repeated delivery is still deduped instead of processed twice.
   const eventId = req.header("x-razorpay-event-id") ?? `body-${await hmacHex(RAZORPAY_WEBHOOK_SECRET.value(), raw)}`;
-  const body = (req.body ?? {}) as { event?: unknown; payload?: { subscription?: { entity?: { id?: unknown; status?: unknown } }; payment?: { entity?: { subscription_id?: unknown } } } };
+  const body = (req.body ?? {}) as { event?: unknown; created_at?: unknown; payload?: { subscription?: { entity?: { id?: unknown; status?: unknown } }; payment?: { entity?: { subscription_id?: unknown } } } };
 
   const eventName = typeof body.event === "string" ? body.event : "";
   const subId = body.payload?.subscription?.entity?.id;
@@ -62,6 +62,19 @@ export const razorpayWebhook = onRequest({ region: REGION, secrets: [RAZORPAY_WE
         const plan = typeof adminPlanId === "string" && adminPlanId
           ? await tx.get(db.doc(`subscription_plans/${adminPlanId}`)) : null;
         const previous = subscription.get("status");
+        // Out-of-order delivery (audit P1-5): Razorpay may deliver events
+        // out of order. An event older than the last one applied to this
+        // subscription is stale: record it as handled but do not change
+        // status or access. Uses the event's own created_at (epoch seconds).
+        // When the event has no usable time we keep the old behaviour.
+        const eventAt = typeof body.created_at === "number" && Number.isFinite(body.created_at) ? body.created_at : null;
+        const lastAt = subscription.get("lastWebhookEventAt");
+        const stale = eventAt !== null && typeof lastAt === "number" && eventAt < lastAt;
+        if (stale) {
+          console.warn("Razorpay webhook: stale event ignored", { event: eventName, eventAt, lastAt });
+          tx.create(eventRef, { event: eventName, receivedAt: FieldValue.serverTimestamp(), ignoredStale: true });
+          return false;
+        }
         const terminal = ["cancelled", "completed", "expired"].includes(previous);
         const active = eventName === "subscription.activated" || eventName === "subscription.charged";
         if (!terminal || eventName === "subscription.cancelled" || eventName === "subscription.completed") {
@@ -73,7 +86,7 @@ export const razorpayWebhook = onRequest({ region: REGION, secrets: [RAZORPAY_WE
           else next = eventName === "subscription.completed" ? "completed" : eventName === "subscription.halted" ? "halted" : "cancelled";
           if (next) {
             if (previous === "cancelling" && !["cancelled", "completed", "expired"].includes(next)) next = "cancelling";
-            tx.set(subscription.ref, { status: next, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+            tx.set(subscription.ref, { status: next, updatedAt: FieldValue.serverTimestamp(), ...(eventAt !== null ? { lastWebhookEventAt: eventAt } : {}) }, { merge: true });
             // Late provider events must not recreate a deleted account.
             if (user.exists && active && body.payload?.subscription?.entity?.status === "active"
               && typeof adminPlanId === "string" && adminPlanId && plan?.exists && plan.get("deleting") !== true) {
