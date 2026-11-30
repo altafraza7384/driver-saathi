@@ -222,9 +222,55 @@ jobs:
           EOF
           echo "key.properties written (not committed, runner-only)"
 
+      - name: Wire release signing into the generated Gradle project
+        # android/ is generated (cap add), so nothing in it is committed.
+        # Without this the release build type has no signingConfig and the
+        # AAB would be unsigned or debug-signed. Fails loudly if the
+        # generated build.gradle does not have the expected shape.
+        run: |
+          python3 - << 'PY'
+          import re
+          p = "android/app/build.gradle"
+          s = open(p).read()
+          if "keystoreProperties" in s:
+              print("signing already wired, skipped")
+          else:
+              loader = (
+                  "def keystoreProperties = new Properties()\n"
+                  "keystoreProperties.load(new FileInputStream(rootProject.file('key.properties')))\n\n"
+              )
+              signing = (
+                  "    signingConfigs {\n"
+                  "        release {\n"
+                  "            keyAlias keystoreProperties['keyAlias']\n"
+                  "            keyPassword keystoreProperties['keyPassword']\n"
+                  "            storeFile rootProject.file(keystoreProperties['storeFile'])\n"
+                  "            storePassword keystoreProperties['storePassword']\n"
+                  "        }\n"
+                  "    }\n"
+              )
+              s, n1 = re.subn(r"^android \{\n", lambda m: loader + m.group(0) + signing, s, count=1, flags=re.M)
+              s, n2 = re.subn(r"(buildTypes\s*\{\s*release\s*\{)", r"\1\n            signingConfig signingConfigs.release", s, count=1)
+              if n1 != 1 or n2 != 1:
+                  raise SystemExit(f"build.gradle shape not recognised (android block: {n1}, release build type: {n2}); signing NOT wired")
+              open(p, "w").write(s)
+              print("release signingConfig wired")
+          PY
+
       - name: Build signed release AAB
         working-directory: android
         run: ./gradlew bundleRelease --no-daemon
+
+      - name: Verify AAB signature before upload
+        # Fails the job if the AAB is unsigned or signed with the Android
+        # debug key, so such a file is never uploaded as a release.
+        run: |
+          set -o pipefail
+          out=$(jarsigner -verify -verbose -certs android/app/build/outputs/bundle/release/app-release.aab 2>&1) || { echo "$out" | tail -20; echo "::error::AAB signature verification failed"; exit 1; }
+          echo "$out" | tail -8
+          if echo "$out" | grep -qi "jar is unsigned"; then echo "::error::AAB is unsigned"; exit 1; fi
+          if echo "$out" | grep -qi "CN=Android Debug"; then echo "::error::AAB is signed with the Android debug key"; exit 1; fi
+          echo "AAB signature present and not the debug key"
 
       - name: Upload AAB artifact
         uses: actions/upload-artifact@v4
