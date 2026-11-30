@@ -89,13 +89,40 @@ export function newPaymentAttemptKey(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
+/**
+ * Total the borrower must repay. EMI already includes interest, so for an
+ * interest-bearing loan this is EMI x tenure (never less than principal).
+ * A zero-interest loan, or one with no usable EMI/tenure, owes the principal.
+ */
+export function debtTotalRepayable(debt: {
+  principal: number;
+  interest_rate?: number | null;
+  tenure_months?: number | null;
+  emi_amount?: number | null;
+}): number {
+  const principal = toAmount(debt.principal);
+  const rate = toAmount(debt.interest_rate);
+  const months = toAmount(debt.tenure_months);
+  const emi = toAmount(debt.emi_amount);
+  if (rate > 0 && months > 0 && emi > 0) {
+    return Math.max(principal, Math.round(emi * months * 100) / 100);
+  }
+  return principal;
+}
+
 /** Balance outcome of recording `amount` against a debt. */
 export function planDebtPayment(
-  debt: { principal: number; total_paid: number },
+  debt: {
+    principal: number;
+    total_paid: number;
+    interest_rate?: number | null;
+    tenure_months?: number | null;
+    emi_amount?: number | null;
+  },
   amount: number,
 ): { newTotalPaid: number; isFullyPaid: boolean } {
   const newTotalPaid = toAmount(debt.total_paid) + amount;
-  return { newTotalPaid, isFullyPaid: newTotalPaid >= toAmount(debt.principal) };
+  return { newTotalPaid, isFullyPaid: newTotalPaid >= debtTotalRepayable(debt) };
 }
 
 /* --------------------- durable per-attempt payment registry --------------------- */
