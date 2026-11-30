@@ -19,6 +19,15 @@ export { sendSosRequestPush, sendSosCancelPush } from "./sosPush";
 export { clearPhoneVerifiedOnChange } from "./mechanicPhone";
 
 const REGION = "asia-south1";
+
+/** An unfinished notification claim younger than this belongs to a live run. */
+export const CLAIM_TTL_MS = 15 * 60 * 1000;
+/** Expired = no usable claimed_at (older claims) or older than the TTL. */
+export function isClaimExpired(claimedAt: unknown, now: Date): boolean {
+  const t = typeof claimedAt === "string" ? Date.parse(claimedAt) : NaN;
+  if (!Number.isFinite(t)) return true;
+  return now.getTime() - t >= CLAIM_TTL_MS;
+}
 const VAPID_PUBLIC_KEY = defineSecret("VAPID_PUBLIC_KEY");
 const VAPID_PRIVATE_KEY = defineSecret("VAPID_PRIVATE_KEY");
 
@@ -179,21 +188,31 @@ export const sendNotifications = onSchedule(
     // One log line per item and per run (never the token itself), so
     // "was it sent, to how many devices, and why not" is answerable from
     // Logs Explorer without reading Firestore.
-    const summary = { due: due.length, sent: 0, alreadySent: 0, noDevices: 0, failed: 0 };
+    const runId = `${now.getTime()}-${Math.random().toString(36).slice(2, 10)}`;
+    const summary = { due: due.length, sent: 0, alreadySent: 0, claimInFlight: 0, noDevices: 0, failed: 0 };
     for (const n of due) {
       const key = `${n.source}_${n.id}_${n.notifyAt}`.replace(/[/:.]/g, "-");
       const sentRef = db.doc(`users/${n.uid}/sentNotifications/${key}`);
       // Idempotent: create() fails if already claimed, so retries never double-send.
       // A claim with sent_at set was truly sent. A claim with sent_at null means
-      // a previous run died mid-item — delete the stale claim and re-claim it
-      // so this run retries the item instead of skipping it forever.
-      try { await sentRef.create({ source_table: n.source, source_id: n.id, notify_at: n.notifyAt, sent_at: null }); }
+      // another run is sending it, or died mid-item. The claim carries claimed_at
+      // and claim_owner; a YOUNG unfinished claim (under CLAIM_TTL_MS) belongs to
+      // a live run and is left alone. Only an EXPIRED claim (or an old one with
+      // no claimed_at) is taken over, atomically: the update is conditional on
+      // the claim not having changed since it was read, so two runs cannot both
+      // reclaim it (audit P1-1).
+      const claim = { source_table: n.source, source_id: n.id, notify_at: n.notifyAt, sent_at: null,
+        claimed_at: now.toISOString(), claim_owner: runId };
+      try { await sentRef.create(claim); }
       catch {
         const existing = await sentRef.get().catch(() => null);
-        if (existing?.exists && existing.get("sent_at")) { summary.alreadySent++; continue; }
-        await sentRef.delete().catch(() => undefined);
-        try { await sentRef.create({ source_table: n.source, source_id: n.id, notify_at: n.notifyAt, sent_at: null }); }
-        catch { summary.alreadySent++; continue; }
+        if (!existing?.exists) { summary.alreadySent++; continue; }
+        if (existing.get("sent_at")) { summary.alreadySent++; continue; }
+        if (!isClaimExpired(existing.get("claimed_at"), now)) { summary.claimInFlight++; continue; }
+        try {
+          const ut = (existing as any).updateTime;
+          await sentRef.update(claim, ...(ut ? [{ lastUpdateTime: ut }] : []) as []);
+        } catch { summary.claimInFlight++; continue; }
       }
       const subs = await db.collection(`users/${n.uid}/push_subscriptions`).get();
       let ok = false;
