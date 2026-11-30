@@ -245,4 +245,35 @@ describe("Car SOS request rules (no quotas)", () => {
     await assertSucceeds(updateDoc(doc(env.authenticatedContext("mech1").firestore(), `sos_requests/${id}`),
       { status: "accepted", mechanicId: "mech1", mechanicName: "M", mechanicPhone: "9876543210" }));
   });
+  // Audit H-M2: a driver must not forge assignments or reputation.
+  it("create with a chosen mechanicId is denied", async () => {
+    const id = fresh();
+    await assertFails(setDoc(doc(env.authenticatedContext("alice").firestore(), `sos_requests/${id}`), sosPayload(id, { mechanicId: "mech1" })));
+  });
+  it("create with a rating or mechanic name/phone is denied", async () => {
+    const id = fresh();
+    await assertFails(setDoc(doc(env.authenticatedContext("alice").firestore(), `sos_requests/${id}a`), sosPayload(`${id}a`, { rating: 5 })));
+    await assertFails(setDoc(doc(env.authenticatedContext("alice").firestore(), `sos_requests/${id}b`), sosPayload(`${id}b`, { mechanicName: "M", mechanicPhone: "9876543210" })));
+  });
+  it("driver CANNOT complete a pending request (no legitimate job)", async () => {
+    const id = fresh();
+    await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), `sos_requests/${id}`), sosPayload(id)));
+    await assertFails(updateDoc(doc(env.authenticatedContext("alice").firestore(), `sos_requests/${id}`), { status: "completed", rating: 5 }));
+    await assertFails(updateDoc(doc(env.authenticatedContext("alice").firestore(), `sos_requests/${id}`), { status: "completed" }));
+  });
+  it("driver CAN complete an active job with a bounded rating", async () => {
+    const id = fresh();
+    await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), `sos_requests/${id}`), sosPayload(id, { status: "accepted", mechanicId: "mech1", mechanicName: "M", mechanicPhone: "9876543210" })));
+    await assertSucceeds(updateDoc(doc(env.authenticatedContext("alice").firestore(), `sos_requests/${id}`), { status: "completed", rating: 5 }));
+    const id2 = fresh();
+    await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), `sos_requests/${id2}`), sosPayload(id2, { status: "onway", mechanicId: "mech1" })));
+    await assertSucceeds(updateDoc(doc(env.authenticatedContext("alice").firestore(), `sos_requests/${id2}`), { status: "completed", rating: null }));
+  });
+  it("driver CANNOT complete with an out-of-range or non-numeric rating", async () => {
+    const id = fresh();
+    await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), `sos_requests/${id}`), sosPayload(id, { status: "arrived", mechanicId: "mech1" })));
+    await assertFails(updateDoc(doc(env.authenticatedContext("alice").firestore(), `sos_requests/${id}`), { status: "completed", rating: 6 }));
+    await assertFails(updateDoc(doc(env.authenticatedContext("alice").firestore(), `sos_requests/${id}`), { status: "completed", rating: 0 }));
+    await assertFails(updateDoc(doc(env.authenticatedContext("alice").firestore(), `sos_requests/${id}`), { status: "completed", rating: "five" }));
+  });
 });
