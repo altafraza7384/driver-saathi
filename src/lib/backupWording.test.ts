@@ -18,6 +18,11 @@ describe("Data export wording", () => {
     expect(lines("backup.exportAll")[0]).not.toMatch(/all data/i);
     expect(lines("backup.desc")[0]).not.toMatch(/all your data/i);
   });
+  it("the subtext no longer says everything", () => {
+    expect(lines("backup.exportDesc")).toHaveLength(5);
+    expect(lines("backup.exportDesc")[0]).not.toMatch(/everything/i);
+    expect(lines("backup.exportDesc")[0]).toMatch(/records/i);
+  });
   it("tells the user what is not included (chat, SOS, insurance)", () => {
     const en = lines("backup.desc")[0];
     expect(en).toMatch(/Chat/);
