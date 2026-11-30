@@ -120,6 +120,22 @@ export async function assertNoLiveMechanicAssignment(uid: string): Promise<void>
   }
 }
 
+type AvatarBucket = { deleteFiles: (o: { prefix: string }) => Promise<unknown> };
+
+/**
+ * Remove the account's public avatar objects (audit S-M1). Best effort: a
+ * Storage problem must not block account deletion, so a failure is logged and
+ * the delete continues. `bucket` is injectable for tests.
+ */
+export async function deleteUserAvatars(uid: string, bucket?: AvatarBucket): Promise<void> {
+  try {
+    const b = bucket ?? (await import("firebase-admin/storage")).getStorage().bucket();
+    await b.deleteFiles({ prefix: `avatars/${uid}/` });
+  } catch (err) {
+    console.warn("deleteUserAvatars failed; continuing account deletion", { uid, err: String(err) });
+  }
+}
+
 export async function deleteUserData(uid: string): Promise<void> {
   await assertNoLiveMechanicAssignment(uid);
   for (const c of USER_COLLECTIONS) await db.recursiveDelete(db.collection(`users/${uid}/${c}`));
@@ -149,4 +165,5 @@ export async function deleteUserData(uid: string): Promise<void> {
   // receiving SOS pushes) or a subscription record.
   await db.doc(`mechanics/${uid}`).delete();
   await db.doc(`subscriptions/${uid}`).delete();
+  await deleteUserAvatars(uid);
 }
