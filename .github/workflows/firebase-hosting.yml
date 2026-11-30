@@ -79,9 +79,12 @@ jobs:
       # Typecheck gate (audit 2026-10-24): vite build does NOT
       # typecheck, so the 2026-10-23 Finance white-screen (a missing
       # useI18n that tsc catches) shipped straight to production.
-      # This step fails the deploy on type errors.
+      # This step fails the deploy on type errors. It must use
+      # -p tsconfig.app.json: the root tsconfig is solution-style with
+      # files: [], so a plain `tsc --noEmit` checks nothing and passes
+      # vacuously (audit P1-8).
       - name: Typecheck
-        run: bun x tsc --noEmit
+        run: bun x tsc -p tsconfig.app.json --noEmit
 
       # .env is tracked in this repo (Lovable builds read it). Its keys
       # must all be publishable VITE_* client keys — a non-VITE_ secret
