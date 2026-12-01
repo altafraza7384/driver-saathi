@@ -90,6 +90,22 @@ function doneText(lang: UserLang): string {
   }
 }
 
+// A-M10: honest fallback when the model tried to save but nothing was
+// written. Success wording is reserved for confirmed work.
+function notSavedText(lang: UserLang): string {
+  switch (lang) {
+    case "hi-roman": return "Save nahi hua. Phir se bataiye.";
+    case "hi-dev": return "\u0938\u0947\u0935 \u0928\u0939\u0940\u0902 \u0939\u0941\u0906\u0964 \u092b\u093f\u0930 \u0938\u0947 \u092c\u0924\u093e\u0907\u090f\u0964";
+    case "mr": return "\u0938\u0947\u0935\u094d\u0939 \u091d\u093e\u0932\u0947 \u0928\u093e\u0939\u0940. \u092a\u0941\u0928\u094d\u0939\u093e \u0938\u093e\u0902\u0917\u093e.";
+    case "mr-roman": return "Save zale nahi. Punha sanga.";
+    case "bn": return "\u09b8\u09c7\u09ad \u09b9\u09af\u09bc\u0928\u093f\u0964 \u0986\u09ac\u093e\u09b0 \u09ac\u09b2\u0941\u0928\u0964";
+    case "kn": return "\u0cb8\u0cc7\u0cb5\u0ccd \u0c86\u0c97\u0cbf\u0cb2\u0ccd\u0cb2. \u0cae\u0ca4\u0ccd\u0ca4\u0cc6 \u0cb9\u0cc7\u0cb3\u0cbf.";
+    case "bn-roman": return "Save hoyni. Abar bolun.";
+    case "kn-roman": return "Save aagilla. Matte heli.";
+    default: return "I couldn't save that. Please say it again.";
+  }
+}
+
 export const financeAi = onCall({ secrets: [GROQ_API_KEY], region: "asia-south1", timeoutSeconds: 300 }, async (req) => {
   const uid = requireVerifiedDriver(req);
   const raw = req.data?.messages;
@@ -160,6 +176,7 @@ export const chat = onCall({ secrets: [GROQ_API_KEY], region: "asia-south1" }, a
   const actions: string[] = [];
   let duplicateNote: string | null = null;
   let unclearReminder = false;
+  let skippedSaves = 0; // A-M10: save tools whose arguments could not be used
   // Duplicate guard (2026-11-01): a bare "Yes" after a completed save used to
   // re-save an old proposal from history. An identical entry saved within the
   // last 10 minutes is therefore NOT written again — the user is asked first,
@@ -175,7 +192,7 @@ export const chat = onCall({ secrets: [GROQ_API_KEY], region: "asia-south1" }, a
     return recentCache.get(coll)!;
   }
   for (const call of msg.tool_calls ?? []) {
-    let a: any; try { a = JSON.parse(call.function.arguments); } catch { continue; }
+    let a: any; try { a = JSON.parse(call.function.arguments); } catch { skippedSaves++; continue; }
     const today = istNow(nowDate).date;
     if (call.function.name === "add_transaction" && Number(a.amount) > 0 && ["income", "expense"].includes(a.type)) {
       const amt = Number(a.amount);
@@ -214,6 +231,8 @@ export const chat = onCall({ secrets: [GROQ_API_KEY], region: "asia-south1" }, a
         notify_at: r.notifyAt,
         category: a.category ?? "general", is_completed: false, created_at: now, updated_at: now });
       actions.push(savedOtherText("reminder", userLang));
+    } else if (call.function.name === "add_transaction") {
+      skippedSaves++; // A-M10: a save was attempted but its amount/type was unusable
     }
   }
   if (unclearReminder && !actions.length && !duplicateNote) {
@@ -231,7 +250,13 @@ export const chat = onCall({ secrets: [GROQ_API_KEY], region: "asia-south1" }, a
     const follow = await groq(languageHint(parsed.data) + "You are Driver Saathi's own assistant. Reply in plain text only: never use #, *, |, backticks, tables, or any markdown formatting. Reply in the same language and script as the user's messages.",
       [...parsed.data, { role: "user" as const, content: `System note: the user just confirmed, but this was already saved a few minutes ago: ${duplicateNote}. Ask the user whether this is a separate new entry or the same one. Do not save anything yet.` }],
       GROQ_API_KEY.value());
-    return { content: finalizeReply(follow.choices?.[0]?.message?.content ?? "", false) || actions.join("\n") || doneText(userLang), actions };
+    return { content: finalizeReply(follow.choices?.[0]?.message?.content ?? "", false) || actions.join("\n") || notSavedText(userLang), actions };
   }
-  return { content: finalizeReply(msg.content ?? "", json.choices?.[0]?.finish_reason === "length") || actions.join("\n") || doneText(userLang), actions };
+  // A-M10: "Done!" is reserved for work that actually happened. An empty
+  // model reply after a failed save attempt must say so, not claim success.
+  const reply = finalizeReply(msg.content ?? "", json.choices?.[0]?.finish_reason === "length");
+  if (reply) return { content: reply, actions };
+  if (actions.length) return { content: actions.join("\n"), actions };
+  if (skippedSaves) return { content: notSavedText(userLang), actions };
+  return { content: doneText(userLang), actions };
 });
