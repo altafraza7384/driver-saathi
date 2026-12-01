@@ -2,7 +2,7 @@ import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { defineSecret } from "firebase-functions/params";
 import { z } from "zod";
 import { db, requireVerifiedDriver, consumeQuota, getAiLimits } from "./shared";
-import { detectLang, languageHint, istNow, istContextLine, REMINDER_RULES, REMINDER_TOOL, resolveReminder, finalizeReply, type UserLang } from "./aiLogic";
+import { detectLang, languageHint, istNow, istContextLine, REMINDER_RULES, REMINDER_TOOL, resolveReminder, resolveTransactionDate, finalizeReply, type UserLang } from "./aiLogic";
 
 const GROQ_API_KEY = defineSecret("GROQ_API_KEY");
 const Msgs = z.array(z.object({ role: z.enum(["user", "assistant"]), content: z.string().max(4000) }))
@@ -133,6 +133,7 @@ const TOOLS = [
     parameters: { type: "object", required: ["type", "amount", "category"], properties: {
       type: { type: "string", enum: ["income", "expense"] }, amount: { type: "number" },
       category: { type: "string" }, description: { type: "string" },
+      transaction_date: { type: "string", description: "Confirmed date of the transaction as yyyy-MM-dd (IST), worked out from the current date in the instructions: yesterday's income gets yesterday's date. Omit only for today; never a future date." },
       force: { type: "boolean", description: "True only after the user confirms a flagged duplicate is a separate entry." } } } } },
   { type: "function", function: { name: "add_note", description: "Save a note. Only call after the user confirms the exact details. Set force only after the user confirms a flagged duplicate is a separate entry.",
     parameters: { type: "object", required: ["title", "content"], properties: { title: { type: "string" }, content: { type: "string" },
@@ -151,7 +152,7 @@ export const chat = onCall({ secrets: [GROQ_API_KEY], region: "asia-south1" }, a
   const userLang = detectLang(parsed.data);
 
   const nowDate = new Date();
-  const json = await groq(languageHint(parsed.data) + istContextLine(nowDate) + "You are Driver Saathi, a Hinglish assistant for Indian drivers. You are Driver Saathi's own assistant: if asked who made you or who your owner is, say you are Driver Saathi's assistant — never say you are OpenAI, ChatGPT, or any other company's product. Use tools to save data the user mentions, but NEVER save on the first mention: before calling any save tool, first reply with exactly what you understood — amount, income or expense, category, and date — and ask the user to confirm it. If the user did not name a category, propose the most sensible one yourself in that reply (for driving income, 'Ride Earnings') so that a plain confirmation covers every field — never present a confirmation with the category missing. Call a save tool ONLY in a later message after the user confirms (for example 'haan' or 'save karo'). A plain 'yes', 'haan', or 'save karo' confirms ONLY the proposal in your immediately preceding message: if that message was not asking for confirmation (for example it already said an entry was saved), there is nothing to confirm — do NOT call any save tool, ask the user what they want to record instead. If you flagged an entry as already saved and the user confirms it is a separate entry, call the save tool again with force set to true. If the user's message is garbled, repetitive, or unclear, do NOT guess what they meant — ask them instead of saving. Never save a transaction, note, or reminder from a message the user has not confirmed. " + REMINDER_RULES + "Reply in plain text only: never use #, *, |, backticks, tables, or any markdown formatting. Always put a normal space before the \u20B9 sign (write 'an \u20B9100 income', never 'an\u20B9100'). Reply in the same language and script as the user's message: Marathi in Marathi, Hindi in Hindi, English in English, Bengali in Bengali, Kannada in Kannada. Never answer a Marathi user in Hindi or English. " + languageHint(parsed.data),
+  const json = await groq(languageHint(parsed.data) + istContextLine(nowDate) + "You are Driver Saathi, a Hinglish assistant for Indian drivers. You are Driver Saathi's own assistant: if asked who made you or who your owner is, say you are Driver Saathi's assistant — never say you are OpenAI, ChatGPT, or any other company's product. Use tools to save data the user mentions, but NEVER save on the first mention: before calling any save tool, first reply with exactly what you understood — amount, income or expense, category, and date — and ask the user to confirm it. If the user did not name a category, propose the most sensible one yourself in that reply (for driving income, 'Ride Earnings') so that a plain confirmation covers every field — never present a confirmation with the category missing. Call a save tool ONLY in a later message after the user confirms (for example 'haan' or 'save karo'). A plain 'yes', 'haan', or 'save karo' confirms ONLY the proposal in your immediately preceding message: if that message was not asking for confirmation (for example it already said an entry was saved), there is nothing to confirm — do NOT call any save tool, ask the user what they want to record instead. If you flagged an entry as already saved and the user confirms it is a separate entry, call the save tool again with force set to true. For add_transaction, also pass the date the user confirmed as transaction_date (yyyy-MM-dd): an entry for an earlier day must be saved with that day, and only today's entry may omit it. If the user's message is garbled, repetitive, or unclear, do NOT guess what they meant — ask them instead of saving. Never save a transaction, note, or reminder from a message the user has not confirmed. " + REMINDER_RULES + "Reply in plain text only: never use #, *, |, backticks, tables, or any markdown formatting. Always put a normal space before the \u20B9 sign (write 'an \u20B9100 income', never 'an\u20B9100'). Reply in the same language and script as the user's message: Marathi in Marathi, Hindi in Hindi, English in English, Bengali in Bengali, Kannada in Kannada. Never answer a Marathi user in Hindi or English. " + languageHint(parsed.data),
     parsed.data, GROQ_API_KEY.value(), TOOLS);
   const msg = json.choices?.[0]?.message ?? {};
   const base = db.collection("users").doc(uid);
@@ -180,12 +181,15 @@ export const chat = onCall({ secrets: [GROQ_API_KEY], region: "asia-south1" }, a
     if (call.function.name === "add_transaction" && Number(a.amount) > 0 && ["income", "expense"].includes(a.type)) {
       const amt = Number(a.amount);
       const cat = String(a.category).slice(0, 100);
+      // L-M8: the date the user confirmed, validated (real, not future);
+      // anything missing or odd falls back to today, as before.
+      const txDate = resolveTransactionDate(a.transaction_date, nowDate) ?? today;
       if (!a.force) {
-        const dup = (await recent("transactions")).some((x) => x.type === a.type && Number(x.amount) === amt && x.category === cat && x.transaction_date === today);
-        if (dup) { duplicateNote = `₹${amt} ${a.type} (${cat}) on ${today}`; continue; }
+        const dup = (await recent("transactions")).some((x) => x.type === a.type && Number(x.amount) === amt && x.category === cat && x.transaction_date === txDate);
+        if (dup) { duplicateNote = `₹${amt} ${a.type} (${cat}) on ${txDate}`; continue; }
       }
       await base.collection("transactions").add({ user_id: uid, type: a.type, amount: amt,
-        category: cat, description: a.description ?? null, transaction_date: today, created_at: now, updated_at: now });
+        category: cat, description: a.description ?? null, transaction_date: txDate, created_at: now, updated_at: now });
       actions.push(savedTxText(a.type, amt, userLang));
     } else if (call.function.name === "add_note") {
       const title = String(a.title).slice(0, 200);

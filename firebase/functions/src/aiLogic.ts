@@ -226,6 +226,39 @@ export function resolveReminderDate(raw: unknown, now: Date = new Date()): strin
   return null;
 }
 
+/**
+ * Day for a transaction from what the model passed after the user confirmed
+ * the details: "yyyy-MM-dd" (primary; the model works it out from the IST
+ * date in the instructions), plus "dd-mm-yyyy" and month-name dates
+ * defensively. A transaction happened today or in the past, never in the
+ * future: a future or unrecognised value returns null and the caller falls
+ * back to today. Relative words are NOT resolved here, on purpose: in
+ * transaction speech "kal" usually means yesterday, so only explicit dates
+ * are trusted.
+ */
+export function resolveTransactionDate(raw: unknown, now: Date = new Date()): string | null {
+  if (typeof raw !== "string") return null;
+  const s = raw.trim().toLowerCase();
+  if (!s) return null;
+  const today = istNow(now).date;
+  const notFuture = (c: string | null) => (c && c <= today ? c : null);
+  let m = s.match(/(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (m) return notFuture(validYmd(+m[1], +m[2], +m[3]));
+  m = s.match(/\b(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})\b/);
+  if (m) return notFuture(validYmd(+m[3], +m[2], +m[1]));
+  const thisYear = +today.slice(0, 4);
+  const past = (mo: number, d: number) => {
+    const c = validYmd(thisYear, mo, d);
+    if (c && c <= today) return c;
+    return notFuture(validYmd(thisYear - 1, mo, d));
+  };
+  m = s.match(/\b(\d{1,2})(?:st|nd|rd|th)?\s*(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b/);
+  if (m) return past(MONTHS[m[2]], +m[1]);
+  m = s.match(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s*(\d{1,2})(?:st|nd|rd|th)?\b/);
+  if (m) return past(MONTHS[m[1]], +m[2]);
+  return null;
+}
+
 type DayPart = "am" | "pm" | "morning" | "noon" | "evening" | "night";
 const DAYPART_WORDS: Array<[DayPart, RegExp]> = [
   ["morning", /(^|[^a-z])(subah|subha|subeh|sube|suba|savere|savera|sawere|morning|sakali|sakaali|sakal|shokal|sokal|beligge|belagge)([^a-z]|$)|\u0938\u0941\u092c\u0939|\u0938\u0915\u093e\u0933\u0940|\u09b8\u0995\u09be\u09b2|\u0cac\u0cc6\u0cb3\u0cbf\u0c97\u0ccd\u0c97\u0cc6/],
