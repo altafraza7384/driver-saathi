@@ -6,6 +6,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { useI18n } from "@/lib/i18n";
 import { formatINR, toAmount } from "@/lib/currency";
 import { friendlyErrorMessage } from "@/lib/errors";
+import { isValidTxDate, txDateLabel } from "@/lib/txDate";
 import { ConfirmDelete } from "@/components/ConfirmDelete";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -124,6 +125,11 @@ export default function TransactionsPage() {
     // money, corrupting totals (audit 2026-10-24).
     const parsedAmount = parseFloat(editAmount);
     if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+      toast({ title: t("auth.error"), description: t("tx.missingFields"), variant: "destructive" });
+      return;
+    }
+    // A-M2: a cleared or malformed date must not be saved.
+    if (!isValidTxDate(editDate)) {
       toast({ title: t("auth.error"), description: t("tx.missingFields"), variant: "destructive" });
       return;
     }
@@ -255,7 +261,7 @@ export default function TransactionsPage() {
                     </div>
                     <div className="min-w-0">
                       <p className="text-sm font-medium truncate">{categoryLabel(t, tx.category)}{tx.platform ? ` • ${tx.platform}` : ""}</p>
-                      <p className="text-xs text-muted-foreground truncate">{format(new Date(tx.transaction_date), "dd MMM yyyy")}{tx.description ? ` • ${tx.description}` : ""}</p>
+                      <p className="text-xs text-muted-foreground truncate">{txDateLabel(tx.transaction_date)}{tx.description ? ` • ${tx.description}` : ""}</p>
                     </div>
                   </div>
                   <div className="flex items-center gap-1 shrink-0">
@@ -285,7 +291,7 @@ export default function TransactionsPage() {
             <div className="space-y-2"><Label htmlFor="tx-edit-amount">{t("common.amount")} (₹)</Label><Input id="tx-edit-amount" type="number" value={editAmount} onChange={(e) => setEditAmount(e.target.value)} min="1" /></div>
             <div className="space-y-2"><Label htmlFor="tx-edit-category">{t("common.category")}</Label><Select value={editCategory} onValueChange={setEditCategory}><SelectTrigger id="tx-edit-category"><SelectValue /></SelectTrigger><SelectContent>{categoryOptions.map((c) => (<SelectItem key={c} value={c}>{categoryLabel(t, c)}</SelectItem>))}</SelectContent></Select></div>
             <div className="space-y-2"><Label htmlFor="tx-edit-description">{t("common.description")}</Label><Input id="tx-edit-description" value={editDescription} onChange={(e) => setEditDescription(e.target.value)} placeholder={t("common.optional")} /></div>
-            <div className="space-y-2"><Label htmlFor="tx-edit-date">{t("common.date")}</Label><DatePicker id="tx-edit-date" label={t("common.date")} value={editDate} onChange={setEditDate} /></div>
+            <div className="space-y-2"><Label htmlFor="tx-edit-date">{t("common.date")}</Label><DatePicker id="tx-edit-date" label={t("common.date")} value={editDate} onChange={setEditDate} required /></div>
             <Button className="w-full" onClick={handleUpdate} disabled={saving}>{saving ? t("common.saving") : t("tx.updateTransaction")}</Button>
           </div>
         </DialogContent>
