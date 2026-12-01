@@ -91,7 +91,9 @@ jobs:
       # added later would be committed silently (audit 2026-10-24).
       - name: Guard tracked .env (no non-VITE_ secrets)
         run: |
-          if grep -Eq '^[A-Z][A-Z0-9_]*=' .env | grep -v '^VITE_'; then
+          # grep -q prints nothing, so the old pipe to a second grep never
+          # saw any input and the guard could not fail (audit K-M1).
+          if grep -E '^[A-Z][A-Z0-9_]*=' .env | grep -v '^VITE_' | grep -q .; then
             echo "ERROR: non-VITE_ key found in tracked .env" >&2
             exit 1
           fi

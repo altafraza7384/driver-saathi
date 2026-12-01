@@ -68,7 +68,7 @@ import { httpsCallable } from "firebase/functions";
 import { firebaseAuth, firebaseDb, firebaseStorage, firebaseFunctions, isLogoutWriteGateClosed } from "./client";
 import { isAdminOnlyAccount } from "@/lib/admin-only";
 import { formatINR, toAmount } from "@/lib/currency";
-import { debtPaymentId, debtTotalRepayable } from "@/lib/debts";
+import { debtPaymentId, debtTotalRepayablePaise, toPaise } from "@/lib/debts";
 
 /* ---------------------------------- errors --------------------------------- */
 
@@ -1170,30 +1170,35 @@ export async function recordDebtPaymentInTransaction(args: {
     }
     const paymentSnap = await tx.get(paymentRef);
     const data = debtSnap.data() as Record<string, unknown>;
-    const principal = debtTotalRepayable({
+    // Compare in integer paise, never floating rupees (audit L-M1):
+    // 1000 - 900.10 in floats is 99.89999999999998, which rejected the
+    // exact ₹99.90 final payment and could miss the fully-paid check.
+    const principalPaise = debtTotalRepayablePaise({
       principal: toAmount(data.principal),
       interest_rate: toAmount(data.interest_rate),
       tenure_months: toAmount(data.tenure_months),
       emi_amount: toAmount(data.emi_amount),
     });
     const totalPaid = toAmount(data.total_paid);
+    const totalPaidPaise = toPaise(totalPaid);
     if (paymentSnap.exists()) {
       // Same attempt already committed: the balance already includes
       // this payment. Return the stored outcome without writing.
       return {
         newTotalPaid: totalPaid,
-        isFullyPaid: totalPaid >= principal,
+        isFullyPaid: totalPaidPaise >= principalPaise,
         alreadyRecorded: true,
       };
     }
-    const remaining = principal - totalPaid;
-    if (!Number.isFinite(amount) || amount <= 0 || amount > remaining) {
+    const remainingPaise = Math.max(0, principalPaise - totalPaidPaise);
+    if (!Number.isFinite(amount) || amount <= 0 || toPaise(amount) > remainingPaise) {
       throw new Error(
-        `Payment is more than the remaining amount (${formatINR(remaining)}).`,
+        `Payment is more than the remaining amount (${formatINR(remainingPaise / 100)}).`,
       );
     }
-    const newTotalPaid = totalPaid + amount;
-    const isFullyPaid = newTotalPaid >= principal;
+    const newTotalPaidPaise = totalPaidPaise + toPaise(amount);
+    const newTotalPaid = newTotalPaidPaise / 100;
+    const isFullyPaid = newTotalPaidPaise >= principalPaise;
     const now = nowIso();
     tx.set(
       paymentRef,

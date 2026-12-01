@@ -20,6 +20,16 @@ export function requireUser(req: CallableRequest): string {
   return req.auth.uid;
 }
 
+// Permanent actions need a login that happened recently (audit S-M2). The
+// ID token's auth_time is the last real sign-in, not the last token refresh.
+export const RECENT_LOGIN_SECONDS = 5 * 60;
+export function requireRecentLogin(req: CallableRequest, nowMs: number = Date.now()): void {
+  const authTime = req.auth?.token?.auth_time;
+  if (typeof authTime !== "number" || nowMs / 1000 - authTime > RECENT_LOGIN_SECONDS) {
+    throw new HttpsError("failed-precondition", "Recent login required. Log out, log in again, then retry.");
+  }
+}
+
 // Driver email/password and Google flows require verified email. Keep the
 // generic guard available for the separate phone-authenticated mechanic app.
 export function requireVerifiedDriver(req: CallableRequest): string {
@@ -120,6 +130,22 @@ export async function assertNoLiveMechanicAssignment(uid: string): Promise<void>
   }
 }
 
+type AvatarBucket = { deleteFiles: (o: { prefix: string }) => Promise<unknown> };
+
+/**
+ * Remove the account's public avatar objects (audit S-M1). Best effort: a
+ * Storage problem must not block account deletion, so a failure is logged and
+ * the delete continues. `bucket` is injectable for tests.
+ */
+export async function deleteUserAvatars(uid: string, bucket?: AvatarBucket): Promise<void> {
+  try {
+    const b = bucket ?? (await import("firebase-admin/storage")).getStorage().bucket();
+    await b.deleteFiles({ prefix: `avatars/${uid}/` });
+  } catch (err) {
+    console.warn("deleteUserAvatars failed; continuing account deletion", { uid, err: String(err) });
+  }
+}
+
 export async function deleteUserData(uid: string): Promise<void> {
   await assertNoLiveMechanicAssignment(uid);
   for (const c of USER_COLLECTIONS) await db.recursiveDelete(db.collection(`users/${uid}/${c}`));
@@ -149,4 +175,5 @@ export async function deleteUserData(uid: string): Promise<void> {
   // receiving SOS pushes) or a subscription record.
   await db.doc(`mechanics/${uid}`).delete();
   await db.doc(`subscriptions/${uid}`).delete();
+  await deleteUserAvatars(uid);
 }
