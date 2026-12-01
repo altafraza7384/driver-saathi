@@ -3,6 +3,7 @@ import { db } from "@/lib/backend";
 import { useAuth } from "@/hooks/useAuth";
 import { formatINR, toAmount } from "@/lib/currency";
 import { localToday, currentMonth } from "@/lib/budgets";
+import { nextNotifyDate } from "@/lib/recurring";
 import { friendlyErrorMessage } from "@/lib/errors";
 import { useI18n } from "@/lib/i18n";
 import { ConfirmDelete } from "@/components/ConfirmDelete";
@@ -73,22 +74,6 @@ const TX_CATEGORY_MAP: Record<string, string> = {
   insurance: "Insurance",
   mobile: "Phone",
 };
-
-function nextNotifyDate(dueDay: number): string {
-  const now = new Date();
-  // Clamp the day to the month's length: a 31st bill must notify on
-  // 28 Feb, not roll over to 3 Mar (audit 2026-10-24).
-  const daysInMonth = (y: number, m: number) => new Date(y, m + 1, 0).getDate();
-  const day = Math.min(dueDay, daysInMonth(now.getFullYear(), now.getMonth()));
-  const target = new Date(now.getFullYear(), now.getMonth(), day, 9, 0, 0);
-  if (target.getTime() <= now.getTime()) {
-    const ny = now.getMonth() === 11 ? now.getFullYear() + 1 : now.getFullYear();
-    const nm = (now.getMonth() + 1) % 12;
-    target.setFullYear(ny, nm, Math.min(dueDay, daysInMonth(ny, nm)));
-    target.setHours(9, 0, 0, 0);
-  }
-  return target.toISOString();
-}
 
 export default function RecurringExpenses() {
   const { t } = useI18n();
@@ -238,9 +223,17 @@ export default function RecurringExpenses() {
       setPayingId(null);
       return;
     }
+    // Audit L-M7: paying must also move the reminder to the next period -
+    // otherwise the paid period's push still fires, and (before the
+    // functions-side advance) later periods never fired at all. Base it on
+    // the later of now and the current notify_at so an early payment skips
+    // the current period too.
+    const curNotify = it.notify_at ? new Date(it.notify_at) : null;
+    const nowDate = new Date();
+    const base = curNotify && Number.isFinite(curNotify.getTime()) && curNotify.getTime() > nowDate.getTime() ? curNotify : nowDate;
     const { error: updateError } = await db
       .from("recurring_expenses")
-      .update({ last_paid_date: localToday() })
+      .update({ last_paid_date: localToday(), notify_at: nextNotifyDate(it.due_day, base) })
       .eq("id", it.id);
     if (updateError) {
       toast({ title: "Error", description: friendlyErrorMessage(updateError), variant: "destructive" });

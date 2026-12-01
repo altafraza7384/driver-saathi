@@ -7,7 +7,7 @@ import { announcementMatchesAudience, extractFcmToken, chunkTokens, isSupportedP
 import { defineSecret } from "firebase-functions/params";
 import webpush from "web-push";
 import { db, auth, requireUser, requireRecentLogin, requireAdmin, deleteUserData, assertNoLiveMechanicAssignment } from "./shared";
-import { notifyQueryBounds, isDueNow } from "./notifyTime";
+import { notifyQueryBounds, isDueNow, nextMonthlyNotifyAt } from "./notifyTime";
 import { toNotifLang, reminderTitle, dueDetail, type NotifLang } from "./notifLang";
 
 export { chat, financeAi } from "./ai";
@@ -104,7 +104,7 @@ export const adminDeleteMechanic = onCall({ region: REGION }, async (req) => {
   return { success: true };
 });
 
-type Due = { uid: string; source: string; id: string; notifyAt: string; title: string; body: string; url: string; item: string; label: string; desc: string | null; amount: number | null };
+type Due = { uid: string; source: string; id: string; notifyAt: string; ref: any; dueDay: number | null; title: string; body: string; url: string; item: string; label: string; desc: string | null; amount: number | null };
 // Notification title/body are localized per user (see notifLang.ts):
 // title = saved name + " Reminder" in the user's language (or the type
 // when the item has no name). No emoji: the shade reads cleaner that way.
@@ -154,7 +154,10 @@ export const sendNotifications = onSchedule(
         // (it needs the users doc, read in the next loop).
         const amountRaw = d.get("emi_amount") ?? d.get("amount") ?? d.get("target_amount") ?? null;
         const amount = typeof amountRaw === "number" && Number.isFinite(amountRaw) && amountRaw > 0 ? amountRaw : null;
-        due.push({ uid, source: col, id: d.id, notifyAt: d.get("notify_at"), title: "", body: "", url, item: String(name), label, desc: ((d.get("description") ?? d.get("note")) as string | null) ?? null, amount });
+        const dueDayRaw = col === "recurring_expenses" ? d.get("due_day") : null;
+        due.push({ uid, source: col, id: d.id, notifyAt: d.get("notify_at"), ref: d.ref,
+          dueDay: typeof dueDayRaw === "number" && Number.isFinite(dueDayRaw) ? dueDayRaw : null,
+          title: "", body: "", url, item: String(name), label, desc: ((d.get("description") ?? d.get("note")) as string | null) ?? null, amount });
       }
     }
     // Rich, CRED-style body: first name + detail, so the shade shows a
@@ -295,6 +298,17 @@ export const sendNotifications = onSchedule(
       console.log("sendNotifications: item", { uid: n.uid, source: n.source, id: n.id, notify_at: n.notifyAt,
         outcome: ok ? "sent" : subs.size ? "failed" : "no_devices", ...result });
       if (ok) await sentRef.update({ sent_at: new Date().toISOString() }); else await sentRef.delete(); // allow retry
+      // Audit L-M7: a recurring bill must fire EVERY period. After a
+      // delivered push, advance the bill's notify_at to its next period.
+      // On failure the claim was deleted and notify_at stays, so the next
+      // run retries (retries preserved). The claim key embeds the old
+      // notify_at, so the next period sends under a fresh key and can
+      // never be swallowed by this period's claim.
+      if (ok && n.source === "recurring_expenses") {
+        const next = nextMonthlyNotifyAt(n.notifyAt, n.dueDay, now);
+        if (next) await n.ref.update({ notify_at: next }).catch((e: any) =>
+          console.error("sendNotifications: recurring advance failed", { id: n.id, message: String(e?.message ?? e).slice(0, 200) }));
+      }
     }
     console.log("sendNotifications: run", { at: now.toISOString(), ...summary });
   });
