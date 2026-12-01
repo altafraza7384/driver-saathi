@@ -87,8 +87,21 @@ self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const rawUrl = event.notification.data?.url || "/";
   // Only open same-origin URLs: a push payload must never be able to
-  // open an external site (audit 2026-10-24).
-  const url = rawUrl.startsWith("/") || rawUrl.startsWith(self.location.origin) ? rawUrl : "/";
+  // open an external site (audit 2026-10-24; tightened H-L1 2026-12-01).
+  // Parse the URL and require EXACT origin equality. The old prefix check
+  // accepted "//evil.com" (starts with "/") and lookalike origins such as
+  // "https://<real-origin>.evil.com" (starts with the origin string).
+  let url = "/";
+  try {
+    const parsed = new URL(rawUrl, self.location.origin);
+    if (parsed.origin === self.location.origin) {
+      // Keep only path+query+hash, so even a valid absolute URL is opened
+      // as a plain same-origin path.
+      url = parsed.pathname + parsed.search + parsed.hash;
+    }
+  } catch {
+    url = "/";
+  }
   event.waitUntil(
     clients.matchAll({ type: "window", includeUncontrolled: true }).then((windowClients) => {
       for (const client of windowClients) {
