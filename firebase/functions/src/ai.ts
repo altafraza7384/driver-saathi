@@ -1,6 +1,7 @@
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { defineSecret } from "firebase-functions/params";
 import { z } from "zod";
+import { createHash } from "crypto";
 import { db, requireVerifiedDriver, consumeQuota, getAiLimits } from "./shared";
 import { detectLang, languageHint, istNow, istContextLine, REMINDER_RULES, REMINDER_TOOL, resolveReminder, finalizeReply, type UserLang } from "./aiLogic";
 
@@ -174,29 +175,53 @@ export const chat = onCall({ secrets: [GROQ_API_KEY], region: "asia-south1" }, a
     }
     return recentCache.get(coll)!;
   }
+  // B-M4: two phases. Phase 1 validates and resolves EVERY tool call and
+  // does all reads (duplicate checks); nothing is written yet, so a bad
+  // call late in the response cannot leave earlier entries half-saved.
+  // Phase 2 does the writes, each with its own durable result: a failure
+  // is reported to the user instead of throwing the whole request away.
+  interface Planned { coll: string; doc: Record<string, unknown>; saved: string; label: string; claimId: string | null; }
+  const planned: Planned[] = [];
+  // B-M3: every planned write carries a deterministic operation ID (uid +
+  // 10-minute bucket + hash of the canonical action). It is claimed in a
+  // transaction before the write, so two identical tool calls in one
+  // response - or two identical requests racing each other - can only ever
+  // insert once. The 10-minute bucket matches the duplicate-guard window:
+  // the same entry genuinely re-logged later (a driver's daily ₹500) is
+  // a new operation and still saves. force=true skips the claim, because
+  // the user explicitly confirmed a separate entry.
+  const opBucket = Math.floor(nowDate.getTime() / (10 * 60 * 1000));
+  const opId = (canonical: string) =>
+    `${uid}_${opBucket}_${createHash("sha256").update(canonical).digest("hex").slice(0, 32)}`;
   for (const call of msg.tool_calls ?? []) {
     let a: any; try { a = JSON.parse(call.function.arguments); } catch { continue; }
     const today = istNow(nowDate).date;
     if (call.function.name === "add_transaction" && Number(a.amount) > 0 && ["income", "expense"].includes(a.type)) {
       const amt = Number(a.amount);
       const cat = String(a.category).slice(0, 100);
+      const doc = { user_id: uid, type: a.type as string, amount: amt,
+        category: cat, description: a.description ?? null, transaction_date: today, created_at: now, updated_at: now };
       if (!a.force) {
         const dup = (await recent("transactions")).some((x) => x.type === a.type && Number(x.amount) === amt && x.category === cat && x.transaction_date === today);
         if (dup) { duplicateNote = `₹${amt} ${a.type} (${cat}) on ${today}`; continue; }
+        recentCache.get("transactions")?.push(doc); // same response, second identical call: caught here
       }
-      await base.collection("transactions").add({ user_id: uid, type: a.type, amount: amt,
-        category: cat, description: a.description ?? null, transaction_date: today, created_at: now, updated_at: now });
-      actions.push(savedTxText(a.type, amt, userLang));
+      planned.push({ coll: "transactions", doc, saved: savedTxText(a.type, amt, userLang),
+        label: `₹${amt} ${a.type} (${cat})`,
+        claimId: a.force ? null : opId(`tx|${a.type}|${amt}|${cat}|${today}`) });
     } else if (call.function.name === "add_note") {
       const title = String(a.title).slice(0, 200);
       const content = String(a.content).slice(0, 5000);
+      const doc = { user_id: uid, title, content,
+        tags: [] as string[], is_voice_note: false, created_at: now, updated_at: now };
       if (!a.force) {
         const dup = (await recent("notes")).some((x) => x.title === title && x.content === content);
         if (dup) { duplicateNote = `note "${title}"`; continue; }
+        recentCache.get("notes")?.push(doc);
       }
-      await base.collection("notes").add({ user_id: uid, title, content,
-        tags: [], is_voice_note: false, created_at: now, updated_at: now });
-      actions.push(savedOtherText("note", userLang));
+      planned.push({ coll: "notes", doc, saved: savedOtherText("note", userLang),
+        label: `note "${title}"`,
+        claimId: a.force ? null : opId(`note|${title}|${content}`) });
     } else if (call.function.name === "add_reminder") {
       // v8: the day and time the user said (IST), not a fixed 09:00. The
       // model passes reminder_date (yyyy-MM-dd) + reminder_time (HH:mm), and
@@ -206,15 +231,59 @@ export const chat = onCall({ secrets: [GROQ_API_KEY], region: "asia-south1" }, a
       const r = resolveReminder(a, nowDate);
       if (!r) { unclearReminder = true; continue; }
       const title = (String(a.title ?? "").trim() || "Reminder").slice(0, 200);
+      const doc = { user_id: uid, title, reminder_date: r.date,
+        notify_at: r.notifyAt,
+        category: a.category ?? "general", is_completed: false, created_at: now, updated_at: now };
       if (!a.force) {
         const dup = (await recent("reminders")).some((x) => x.title === title && x.reminder_date === r.date && (!x.notify_at || x.notify_at === r.notifyAt));
         if (dup) { duplicateNote = `reminder "${title}" on ${r.date} at ${r.time}`; continue; }
+        recentCache.get("reminders")?.push(doc);
       }
-      await base.collection("reminders").add({ user_id: uid, title, reminder_date: r.date,
-        notify_at: r.notifyAt,
-        category: a.category ?? "general", is_completed: false, created_at: now, updated_at: now });
-      actions.push(savedOtherText("reminder", userLang));
+      planned.push({ coll: "reminders", doc, saved: savedOtherText("reminder", userLang),
+        label: `reminder "${title}"`,
+        claimId: a.force ? null : opId(`rem|${title}|${r.date}|${r.notifyAt}`) });
     }
+  }
+  // Phase 2: the writes. Each planned action reports its own result; a
+  // failed write releases its claim so a retry is not blocked, and the
+  // user is told exactly what did not save.
+  const failedSaves: string[] = [];
+  for (const p of planned) {
+    if (p.claimId) {
+      const claimRef = db.doc(`ai_op_claims/${p.claimId}`);
+      let claimed = false;
+      try {
+        await db.runTransaction(async (tx) => {
+          const existing = await tx.get(claimRef);
+          if (!existing.exists) { tx.set(claimRef, { uid, created_at: now }); claimed = true; }
+        });
+      } catch { claimed = true; } // a claim-store hiccup must not eat a valid save
+      if (!claimed) { duplicateNote = duplicateNote ?? p.label; continue; }
+      try {
+        await base.collection(p.coll).add(p.doc);
+        actions.push(p.saved);
+      } catch (e) {
+        console.error("chat: save failed", { coll: p.coll, code: (e as { code?: string })?.code ?? "error" });
+        await claimRef.delete().catch(() => {});
+        failedSaves.push(p.label);
+      }
+    } else {
+      try {
+        await base.collection(p.coll).add(p.doc);
+        actions.push(p.saved);
+      } catch (e) {
+        console.error("chat: save failed", { coll: p.coll, code: (e as { code?: string })?.code ?? "error" });
+        failedSaves.push(p.label);
+      }
+    }
+  }
+  if (failedSaves.length) {
+    // Durable per-action results: the reply says honestly what saved and
+    // what did not, instead of the request failing as a whole.
+    const follow = await groq(languageHint(parsed.data) + "You are Driver Saathi's own assistant. Reply in plain text only: never use #, *, |, backticks, tables, or any markdown formatting. Reply in the same language and script as the user's messages.",
+      [...parsed.data, { role: "user" as const, content: `System note: ${failedSaves.length === planned.length ? "NOTHING was saved" : "only some entries were saved"}. Failed: ${failedSaves.join("; ")}. Saved: ${actions.length ? "the others" : "nothing"}. Tell the user honestly what saved and what did not, and ask them to say the failed ones again. Never claim everything saved.` }],
+      GROQ_API_KEY.value());
+    return { content: finalizeReply(follow.choices?.[0]?.message?.content ?? "", false), actions };
   }
   if (unclearReminder && !actions.length && !duplicateNote) {
     // The model called add_reminder without a day or time we could read.
