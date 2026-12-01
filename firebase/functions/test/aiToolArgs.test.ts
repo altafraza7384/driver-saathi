@@ -77,4 +77,16 @@ describe("B-M1 chat writes nothing for invalid tool args", () => {
     expect(doc.type).toBe("income");
     expect(typeof doc.category).toBe("string");
   });
+  it("a confirmed past transaction_date is kept (L-M8 survives B-M1 validation)", async () => {
+    toolReply("add_transaction", '{"type":"income","amount":500,"category":"Ride Earnings","transaction_date":"2026-01-05"}');
+    await chat(authed([{ role: "user", content: "5 jan ki kamai, save karo" }]));
+    expect(mocks.add).toHaveBeenCalledTimes(1);
+    expect(mocks.add.mock.calls[0][0].transaction_date).toBe("2026-01-05");
+  });
+  it("a future transaction_date falls back to today", async () => {
+    toolReply("add_transaction", '{"type":"income","amount":500,"category":"Ride Earnings","transaction_date":"2999-01-05"}');
+    await chat(authed([{ role: "user", content: "save karo" }]));
+    expect(mocks.add).toHaveBeenCalledTimes(1);
+    expect(mocks.add.mock.calls[0][0].transaction_date).not.toBe("2999-01-05");
+  });
 });
