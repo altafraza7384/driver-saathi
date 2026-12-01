@@ -102,7 +102,8 @@ export default function FinanceAIPage({ embedded = false }: { embedded?: boolean
     try {
       if (BACKEND === "firebase") {
         const result = await callFinanceAiFunction(toApiMessages(allMessages));
-        const content = result.content || "Done!";
+        // A-M10: an empty reply is a failed response, never a success.
+        const content = result.content?.trim() ? result.content : t("ai.failedResponse");
         assistantSoFar = content;
         setMessages((prev) => [...prev, { role: "assistant", content, ts: Date.now() }]);
         return;
@@ -126,7 +127,7 @@ export default function FinanceAIPage({ embedded = false }: { embedded?: boolean
       const contentType = resp.headers.get("content-type") || "";
       if (contentType.includes("application/json")) {
         const json = await resp.json();
-        const content = json.choices?.[0]?.message?.content || json.response || "Done!";
+        const content = json.choices?.[0]?.message?.content || json.response || t("ai.failedResponse");
         assistantSoFar = content;
         setMessages((prev) => [...prev, { role: "assistant", content, ts: Date.now() }]);
         return;
