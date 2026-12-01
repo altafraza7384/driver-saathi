@@ -50,6 +50,13 @@ permissions:
   contents: read
   id-token: write
 
+# ST-M3: serialize production deploys so two quick runs cannot finish out
+# of order and leave an older build live. Queued runs wait; a deploy that
+# is already running is never cancelled mid-way.
+concurrency:
+  group: firebase-hosting-production
+  cancel-in-progress: false
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
