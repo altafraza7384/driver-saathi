@@ -48,7 +48,8 @@ export default function NotificationsPage() {
   const { data: reminders = [], isError: remindersError, refetch: refetchReminders } = useQuery({
     queryKey: ["notifications_reminders"],
     queryFn: async () => {
-      const { data } = await db.from("reminders").select("*");
+      const { data, error } = await db.from("reminders").select("*");
+      if (error) throw error;
       return data ?? [];
     },
     enabled: !!user,
@@ -56,7 +57,8 @@ export default function NotificationsPage() {
   const { data: debts = [], isError: debtsError, refetch: refetchDebts } = useQuery({
     queryKey: ["debts_active"],
     queryFn: async () => {
-      const { data } = await db.from("debts").select("*");
+      const { data, error } = await db.from("debts").select("*");
+      if (error) throw error;
       return (data ?? []).filter((d: any) => d.is_active !== false);
     },
     enabled: !!user,
@@ -64,7 +66,8 @@ export default function NotificationsPage() {
   const { data: carChecks = [], isError: carChecksError, refetch: refetchCarChecks } = useQuery({
     queryKey: ["notifications_car_checks"],
     queryFn: async () => {
-      const { data } = await db.from("car_checks").select("*");
+      const { data, error } = await db.from("car_checks").select("*");
+      if (error) throw error;
       return data ?? [];
     },
     enabled: !!user,
@@ -72,7 +75,8 @@ export default function NotificationsPage() {
   const { data: carDocuments = [], isError: carDocumentsError, refetch: refetchCarDocuments } = useQuery({
     queryKey: ["notifications_car_documents"],
     queryFn: async () => {
-      const { data } = await db.from("car_documents").select("*");
+      const { data, error } = await db.from("car_documents").select("*");
+      if (error) throw error;
       return data ?? [];
     },
     enabled: !!user,
@@ -80,7 +84,8 @@ export default function NotificationsPage() {
   const { data: goals = [], isError: goalsError, refetch: refetchGoals } = useQuery({
     queryKey: ["goals_active"],
     queryFn: async () => {
-      const { data } = await db.from("goals").select("*").eq("is_completed", false);
+      const { data, error } = await db.from("goals").select("*").eq("is_completed", false);
+      if (error) throw error;
       return data ?? [];
     },
     enabled: !!user,
@@ -89,7 +94,8 @@ export default function NotificationsPage() {
   const { data: healthLog, isError: healthError, refetch: refetchHealth } = useQuery({
     queryKey: ["notifications_health", todayStr],
     queryFn: async () => {
-      const { data } = await db.from("health_logs").select("*").eq("log_date", todayStr);
+      const { data, error } = await db.from("health_logs").select("*").eq("log_date", todayStr);
+      if (error) throw error;
       const rows = (data ?? []) as any[];
       return rows.find((r) => r.id === `hl_${todayStr}`) ?? rows[0] ?? null;
     },
@@ -214,7 +220,9 @@ export default function NotificationsPage() {
   const waterCount = healthLog?.water_glasses || 0;
   const breaksCount = healthLog?.breaks_taken || 0;
   const sleepHours = healthLog?.sleep_hours || 0;
-  if (waterCount < 8) {
+  // A failed health read must not be shown as "0/8 glasses": skip the
+  // health nudges until the log actually loads (audit F-M2).
+  if (!healthError && waterCount < 8) {
     notifications.push({
       id: "health-water",
       title: t("notif.drinkWater"),
@@ -223,7 +231,7 @@ export default function NotificationsPage() {
       date: todayStr,
     });
   }
-  if (breaksCount < 4) {
+  if (!healthError && breaksCount < 4) {
     notifications.push({
       id: "health-break",
       title: t("notif.takeBreak"),
@@ -232,7 +240,7 @@ export default function NotificationsPage() {
       date: todayStr,
     });
   }
-  if (sleepHours === 0 && !healthLog) {
+  if (!healthError && sleepHours === 0 && !healthLog) {
     notifications.push({
       id: "health-sleep",
       title: t("notif.logSleep"),
@@ -289,7 +297,7 @@ export default function NotificationsPage() {
           </Button>
         )}
       </div>
-      {loadError && visibleNotifications.length === 0 ? (
+      {loadError && (
         <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm">
           <p className="font-medium">{t("home.loadError")}</p>
           <button
@@ -299,8 +307,9 @@ export default function NotificationsPage() {
             {t("common.retry")}
           </button>
         </div>
-      ) : visibleNotifications.length === 0 ? (
-        <div className="p-4 text-center text-sm text-muted-foreground">{t("notif.none")}</div>
+      )}
+      {visibleNotifications.length === 0 ? (
+        loadError ? null : <div className="p-4 text-center text-sm text-muted-foreground">{t("notif.none")}</div>
       ) : (
         <div>
           {visibleNotifications.map((n) => (
