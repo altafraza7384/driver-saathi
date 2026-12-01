@@ -1248,6 +1248,49 @@ export async function recordDebtPaymentInTransaction(args: {
 
 /* --------------------------------- export ---------------------------------- */
 
+/**
+ * Audit L-M16: warn a mechanic atomically. Two moderators warning the same
+ * mechanic at once used to read the same count, both write count+1, and the
+ * second write erased the first's history entry. The increment, the history
+ * append and the strike-limit hold now happen in ONE Firestore transaction:
+ * a concurrent warn retries on the other's committed value, so both
+ * warnings are recorded and the count moves twice.
+ *
+ * Rules (firebase/firestore.rules, unchanged): admins may update any
+ * mechanics field, so the admin's session runs this transaction directly.
+ */
+export async function warnMechanicInTransaction(args: {
+  mechanicId: string;
+  reason: string;
+  by: string;
+  strikeLimit: number;
+}): Promise<{ warnings: number; held: boolean }> {
+  const { mechanicId, reason, by, strikeLimit } = args;
+  const ref = doc(firebaseDb, "mechanics", mechanicId);
+  return runTransaction(firebaseDb, async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists()) {
+      throw new Error("Mechanic not found");
+    }
+    const data = snap.data() as Record<string, unknown>;
+    const warnings = (typeof data.warnings === "number" && Number.isFinite(data.warnings) ? data.warnings : 0) + 1;
+    const history = Array.isArray(data.warning_history) ? data.warning_history : [];
+    const now = new Date().toISOString();
+    const patch: Record<string, unknown> = {
+      warnings,
+      warning_history: [...history, { reason, at: now, by }],
+    };
+    const held = warnings >= strikeLimit;
+    if (held) {
+      patch.status = "held";
+      patch.held_at = now;
+      patch.held_reason = reason;
+    }
+    tx.update(ref, patch);
+    return { warnings, held };
+  });
+}
+
 export const firebaseBackend = {
   from: (table: string) => new QueryBuilder(table),
   auth: authAdapter,
