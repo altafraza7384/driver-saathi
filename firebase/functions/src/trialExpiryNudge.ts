@@ -9,8 +9,8 @@ const TIME_ZONE = "Asia/Kolkata";
 // Trial expiry push v1 (soft): one push per milestone, gated by the
 // subscription-nudges master flag (config/subscription_nudges, enabled).
 // The scheduler runs daily at 10:00 IST. For each user with a trial
-// (users doc has trial_ends_at), daysLeft uses the SAME ceil formula as
-// src/lib/trial.ts. Milestones:
+// (users doc has trial_ends_at), daysLeft is the IST calendar-day
+// difference (trialDaysLeft, L-M13). Milestones:
 //   daysLeft === 1  -> 1 day before expiry
 //   daysLeft === 0  -> expiry day
 //   daysLeft === -2 -> 2 days after expiry
@@ -43,7 +43,25 @@ function parseTrialDate(v: unknown): Date | null {
 
 type Milestone = "1day" | "expiry" | "expired_2days";
 
-function milestoneFor(daysLeft: number): { milestone: Milestone; body: string } | null {
+// L-M13: IST calendar dates, not a rounded 24-hour count. The old ceil
+// formula said "ends tomorrow" for a trial ending today at 18:00 (8 hours
+// left at the 10:00 run -> ceil = 1) and "ends today" for one that ended
+// yesterday evening (-16 hours -> ceil = -0). Comparing the IST calendar
+// day of expiry with today's IST date makes the wording match the driver's
+// wall clock. (src/lib/trial.ts keeps its own formula for the in-app
+// banner; only this reminder wording is fixed here.)
+const IST_MIN = 330;
+function istYmd(d: Date): string {
+  return new Date(d.getTime() + IST_MIN * 60000).toISOString().slice(0, 10);
+}
+
+export function trialDaysLeft(ends: Date, now: Date = new Date()): number {
+  const e = istYmd(ends).split("-").map(Number);
+  const n = istYmd(now).split("-").map(Number);
+  return Math.round((Date.UTC(e[0], e[1] - 1, e[2]) - Date.UTC(n[0], n[1] - 1, n[2])) / (24 * 60 * 60 * 1000));
+}
+
+export function milestoneFor(daysLeft: number): { milestone: Milestone; body: string } | null {
   if (daysLeft === 1) {
     return {
       milestone: "1day",
@@ -78,8 +96,8 @@ async function sendTrialExpiryNudge(): Promise<void> {
     if (data.subscription_plan_id) continue;
     const ends = parseTrialDate(data.trial_ends_at);
     if (!ends) continue;
-    // Same ceil formula as src/lib/trial.ts getTrialState.
-    const daysLeft = Math.ceil((ends.getTime() - now.getTime()) / (24 * 60 * 60 * 1000));
+    // IST calendar-day difference (L-M13), see trialDaysLeft above.
+    const daysLeft = trialDaysLeft(ends, now);
     const hit = milestoneFor(daysLeft);
     if (!hit) continue;
     // Admins never get a trial-expiry nudge (as in getAiLimits).
