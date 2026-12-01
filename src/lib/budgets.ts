@@ -18,6 +18,18 @@
 //   a one-tap "copy last month" instead of silently auto-copying, so a
 //   user never gets limits they did not ask for in a new month.
 
+/**
+ * Audit L-M4: one budget document per user/month/category, enforced by a
+ * DETERMINISTIC document id (server-side in the adapter, not only in the
+ * loaded page). Two inserts for the same month+category hit the same doc
+ * id, so a duplicate cannot be created — the second write updates the
+ * existing budget instead of double-counting totals.
+ */
+export function budgetDocId(month: string, category: string): string {
+  const slug = category.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  return `budget_${month}_${slug}`;
+}
+
 export const BUDGET_CATEGORIES = [
   "Fuel",
   "Maintenance",
