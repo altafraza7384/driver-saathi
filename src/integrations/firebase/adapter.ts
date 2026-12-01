@@ -69,6 +69,7 @@ import { firebaseAuth, firebaseDb, firebaseStorage, firebaseFunctions, isLogoutW
 import { isAdminOnlyAccount } from "@/lib/admin-only";
 import { formatINR, toAmount } from "@/lib/currency";
 import { debtPaymentId, debtTotalRepayablePaise, toPaise } from "@/lib/debts";
+import { budgetDocId } from "@/lib/budgets";
 
 /* ---------------------------------- errors --------------------------------- */
 
@@ -912,6 +913,12 @@ class QueryBuilder implements PromiseLike<Result> {
       if (id) {
         delete data.id;
         await setDoc(doc(collRef, id), data);
+      } else if (this.table === "budgets" && typeof data.month === "string" && typeof data.category === "string") {
+        // Audit L-M4: one budget doc per user/month/category via a
+        // deterministic id (budgetDocId). A duplicate insert updates the
+        // existing budget's limit instead of creating a second document
+        // that would inflate totals and double-count spending.
+        await setDoc(doc(collRef, budgetDocId(data.month, data.category)), data, { merge: true });
       } else {
         await addDoc(collRef, data);
       }
