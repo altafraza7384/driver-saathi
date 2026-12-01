@@ -166,7 +166,7 @@ service cloud.firestore {
       function ownedCollections() {
         return ['transactions','debts','debt_payments','goals','notes','reminders',
                 'car_checks','car_documents','health_logs','emergency_contacts',
-                'platform_affiliations','push_subscriptions','chat_messages',
+                'platform_affiliations','chat_messages',
                 'recurring_expenses','recurring_expense_payments','budgets',
                 'habits','habit_logs','routine_settings'];
       }
@@ -176,6 +176,24 @@ service cloud.firestore {
         // chat messages are append-only (matches previous policy: no UPDATE)
         allow update: if isOwner(uid) && notBlocked() && notUnverified() && ownsPayload(uid)
           && collection in ownedCollections() && collection != 'chat_messages';
+      }
+      // push_subscriptions have their own block (H-M6): a registration may
+      // only name a SUPPORTED push destination — a native fcm:// token or an
+      // https URL on a known push service host — so a user cannot point the
+      // backend's push calls at internal/private or lookalike destinations.
+      // p256dh/auth are always strings ("native" for FCM registrations).
+      // Keep in sync with isSupportedPushEndpoint() in functions/src/announcements.ts.
+      function validPushSubscription() {
+        return request.resource.data.endpoint is string
+          && request.resource.data.endpoint.size() < 1024
+          && (request.resource.data.endpoint.matches('^fcm://[^/]+$')
+              || request.resource.data.endpoint.matches('^https://([a-zA-Z0-9-]+[.])*(fcm[.]googleapis[.]com|updates[.]push[.]services[.]mozilla[.]com|notify[.]windows[.]com|web[.]push[.]apple[.]com)(:[0-9]+)?([/?#].*)?$'))
+          && request.resource.data.p256dh is string
+          && request.resource.data.auth is string;
+      }
+      match /push_subscriptions/{docId} {
+        allow read, delete: if (isOwner(uid) && notBlocked() && notUnverified()) || isAdmin();
+        allow create, update: if isOwner(uid) && notBlocked() && notUnverified() && ownsPayload(uid) && validPushSubscription();
       }
       // aiUsage / sentNotifications fall through: denied for clients.
     }

@@ -5,7 +5,7 @@
   "engines": { "node": "22" },
   "scripts": {
     "build": "tsc",
-    "test:rules": "firebase emulators:exec --only firestore --project demo-driver-saathi \"vitest run test\"",
+    "test:rules": "firebase emulators:exec --only firestore,storage --project demo-driver-saathi \"vitest run test\"",
     "deploy": "firebase deploy --only functions"
   },
   "dependencies": {
