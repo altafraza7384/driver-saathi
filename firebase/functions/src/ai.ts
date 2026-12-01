@@ -8,6 +8,32 @@ const GROQ_API_KEY = defineSecret("GROQ_API_KEY");
 const Msgs = z.array(z.object({ role: z.enum(["user", "assistant"]), content: z.string().max(4000) }))
   .min(1).max(20).refine((m) => m.reduce((s, x) => s + x.content.length, 0) <= 20000, "Conversation too long");
 
+// B-M1: strict argument schemas for the AI save tools, checked before any
+// Firestore write. The model's JSON is untrusted input: required fields
+// must be present with the expected types, and amounts must be finite
+// numbers within a sane bound (JSON.parse turns 1e999 into Infinity, and a
+// driver never logs more than 10 lakh in a single entry). Unknown extra
+// keys are ignored; the documents below are built field by field, so they
+// never reach Firestore either way.
+export const TxArgs = z.object({
+  type: z.enum(["income", "expense"]),
+  amount: z.number().finite().positive().max(1_000_000),
+  category: z.string().min(1),
+  description: z.string().max(1000).nullish(),
+  // L-M8: optional confirmed date; resolveTransactionDate validates it.
+  transaction_date: z.string().nullish(),
+});
+export const NoteArgs = z.object({
+  title: z.string().min(1),
+  content: z.string().min(1),
+});
+export const ReminderArgs = z.object({
+  title: z.string().nullish(),
+  reminder_date: z.string().nullish(),
+  reminder_time: z.string().nullish(),
+  category: z.string().nullish(),
+});
+
 async function groq(system: string, messages: z.infer<typeof Msgs>, key: string, tools?: unknown[], maxTokens = 768) {
   const delays = [3000, 10000];
   for (let attempt = 1; attempt <= 3; attempt++) {
@@ -178,22 +204,26 @@ export const chat = onCall({ secrets: [GROQ_API_KEY], region: "asia-south1" }, a
   for (const call of msg.tool_calls ?? []) {
     let a: any; try { a = JSON.parse(call.function.arguments); } catch { continue; }
     const today = istNow(nowDate).date;
-    if (call.function.name === "add_transaction" && Number(a.amount) > 0 && ["income", "expense"].includes(a.type)) {
-      const amt = Number(a.amount);
-      const cat = String(a.category).slice(0, 100);
+    if (call.function.name === "add_transaction") {
+      const v = TxArgs.safeParse(a);
+      if (!v.success) continue; // B-M1: invalid args rejected before any write
+      const amt = v.data.amount;
+      const cat = v.data.category.slice(0, 100);
       // L-M8: the date the user confirmed, validated (real, not future);
       // anything missing or odd falls back to today, as before.
-      const txDate = resolveTransactionDate(a.transaction_date, nowDate) ?? today;
+      const txDate = resolveTransactionDate(v.data.transaction_date, nowDate) ?? today;
       if (!a.force) {
         const dup = (await recent("transactions")).some((x) => x.type === a.type && Number(x.amount) === amt && x.category === cat && x.transaction_date === txDate);
         if (dup) { duplicateNote = `₹${amt} ${a.type} (${cat}) on ${txDate}`; continue; }
       }
       await base.collection("transactions").add({ user_id: uid, type: a.type, amount: amt,
-        category: cat, description: a.description ?? null, transaction_date: txDate, created_at: now, updated_at: now });
+        category: cat, description: v.data.description ?? null, transaction_date: txDate, created_at: now, updated_at: now });
       actions.push(savedTxText(a.type, amt, userLang));
     } else if (call.function.name === "add_note") {
-      const title = String(a.title).slice(0, 200);
-      const content = String(a.content).slice(0, 5000);
+      const v = NoteArgs.safeParse(a);
+      if (!v.success) continue; // B-M1: never write "undefined" titles/content
+      const title = v.data.title.slice(0, 200);
+      const content = v.data.content.slice(0, 5000);
       if (!a.force) {
         const dup = (await recent("notes")).some((x) => x.title === title && x.content === content);
         if (dup) { duplicateNote = `note "${title}"`; continue; }
@@ -207,16 +237,18 @@ export const chat = onCall({ secrets: [GROQ_API_KEY], region: "asia-south1" }, a
       // relative words ("kal", "cal", "subah 7 baje", "saade 7") are also
       // resolved here defensively. notify_at is a UTC ISO instant, which is
       // what the scheduler (sendNotifications) compares against.
+      const v = ReminderArgs.safeParse(a);
+      if (!v.success) { unclearReminder = true; continue; } // B-M1: ask again, never write junk
       const r = resolveReminder(a, nowDate);
       if (!r) { unclearReminder = true; continue; }
-      const title = (String(a.title ?? "").trim() || "Reminder").slice(0, 200);
+      const title = ((v.data.title ?? "").trim() || "Reminder").slice(0, 200);
       if (!a.force) {
         const dup = (await recent("reminders")).some((x) => x.title === title && x.reminder_date === r.date && (!x.notify_at || x.notify_at === r.notifyAt));
         if (dup) { duplicateNote = `reminder "${title}" on ${r.date} at ${r.time}`; continue; }
       }
       await base.collection("reminders").add({ user_id: uid, title, reminder_date: r.date,
         notify_at: r.notifyAt,
-        category: a.category ?? "general", is_completed: false, created_at: now, updated_at: now });
+        category: (v.data.category ?? "general").slice(0, 50) || "general", is_completed: false, created_at: now, updated_at: now });
       actions.push(savedOtherText("reminder", userLang));
     }
   }
