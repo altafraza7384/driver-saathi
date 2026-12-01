@@ -596,6 +596,7 @@ const translations: Record<Language, Record<string, string>> = {
     "plans.paySuccess": "Mandate authorized. In live mode, ₹1 is charged for verification. Subscription charges start after the 7-day free trial.",
     "plans.mandateNote": "Only a ₹1 mandate now — your plan charge starts after 7 days.",
     "plans.payFailed": "Payment could not be completed. Please try again.",
+    "plans.payPending": "Payment verification is pending. If your mandate was approved, it will activate on its own - please do not pay again.",
     "plans.cancelSubscription": "Cancel subscription",
     "plans.cancelDescription": "Stop future renewals? An active subscription ends with its current billing period. Trial and unfinished subscriptions stop immediately.",
     "plans.cancelConfirm": "Confirm cancellation",
