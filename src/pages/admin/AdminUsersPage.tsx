@@ -5,7 +5,7 @@ import { db } from "@/lib/backend";
 import { firebaseDb } from "@/integrations/firebase/client";
 import { friendlyErrorMessage } from "@/lib/errors";
 import { useAuth } from "@/hooks/useAuth";
-import { isAdminOnlyAccount } from "@/lib/admin-only";
+import { visibleAdminUsers } from "@/lib/admin-only";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -164,7 +164,10 @@ export default function AdminUsersPage() {
   };
 
   // Admin-only account is not a driver user: never listed or counted here.
-  const visibleUsers = users.filter((u) => !isAdminOnlyAccount(u.email));
+  // Exclude by the TRUSTED signed-in Auth uid (the admin panel's viewer is
+  // the admin-only account), never by the user-editable profile email — a
+  // forged profile email used to hide a user from this list (audit H-M1).
+  const visibleUsers = visibleAdminUsers(users, user?.id);
   const filtered = visibleUsers.filter((u) => {
     const q = search.toLowerCase();
     return (
