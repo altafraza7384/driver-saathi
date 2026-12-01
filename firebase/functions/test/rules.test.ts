@@ -311,6 +311,7 @@ describe("Car SOS request rules (no quotas)", () => {
     await assertFails(updateDoc(doc(env.authenticatedContext("alice").firestore(), `sos_requests/${id}`), { status: "completed", rating: 6 }));
     await assertFails(updateDoc(doc(env.authenticatedContext("alice").firestore(), `sos_requests/${id}`), { status: "completed", rating: 0 }));
     await assertFails(updateDoc(doc(env.authenticatedContext("alice").firestore(), `sos_requests/${id}`), { status: "completed", rating: "five" }));
+  });
   // Audit H-M3: cancelled/completed are terminal; a mechanic cannot revive them.
   it("mechanic CAN move an active job forward", async () => {
     const id = fresh();
