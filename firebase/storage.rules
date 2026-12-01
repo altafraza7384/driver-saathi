@@ -11,8 +11,10 @@ service firebase.storage {
     // Mirrors public Supabase buckets: anyone may read, only owner writes own folder.
     match /avatars/{uid}/{file} {
       allow read: if true;
-      allow write: if request.auth != null && request.auth.uid == uid
+      allow create, update: if request.auth != null && request.auth.uid == uid
         && request.resource.size < 5 * 1024 * 1024 && request.resource.contentType.matches('image/.*');
+      // Deleting an object has no request.resource, so it needs its own rule.
+      allow delete: if request.auth != null && request.auth.uid == uid;
     }
     match /marketplace/{file=**} {
       allow read: if true;
