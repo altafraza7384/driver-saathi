@@ -162,6 +162,37 @@ export function planDebtPayment(
   };
 }
 
+/**
+ * Audit L-M3: validation for the edit dialog, mirroring loan creation.
+ * Returns a problem code, or null when the edit is allowed. `next` is the
+ * edited loan (EMI already finalized by the caller's custom-EMI logic).
+ */
+export function debtEditProblem(
+  current: { is_active?: unknown; total_paid?: unknown },
+  next: { name: string; principal: number; interest_rate: number; tenure_months: number; emi_amount: number },
+): "name" | "principal" | "rateTenure" | "closed" | "belowPaid" | null {
+  if (!next.name.trim()) return "name";
+  if (!Number.isFinite(next.principal) || next.principal <= 0) return "principal";
+  if (next.interest_rate < 0 || next.interest_rate > 100 || next.tenure_months <= 0) return "rateTenure";
+  // A closed (fully paid) loan is a record, not a living balance: editing
+  // it (e.g. raising its principal) can only corrupt history.
+  if (current.is_active === false) return "closed";
+  // The new total repayable must not fall below the payments already made.
+  if (debtTotalRepayablePaise(next) < toPaise(toAmount(current.total_paid))) return "belowPaid";
+  return null;
+}
+
+/** Audit L-M3: completion after an edit, recomputed the same way as after a payment. */
+export function debtIsFullyPaid(debt: {
+  principal: number;
+  total_paid?: unknown;
+  interest_rate?: number | null;
+  tenure_months?: number | null;
+  emi_amount?: number | null;
+}): boolean {
+  return toPaise(toAmount(debt.total_paid)) >= debtTotalRepayablePaise(debt);
+}
+
 /* --------------------- durable per-attempt payment registry --------------------- */
 
 /** One unfinished Pay attempt, as stored durably. `sessionId` is the

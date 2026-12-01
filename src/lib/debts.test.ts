@@ -11,6 +11,8 @@ import {
   planDebtPayment,
   savePendingPaymentAttempt,
   toPaise,
+  debtEditProblem,
+  debtIsFullyPaid,
 } from "./debts";
 
 describe("debtPaymentId / newPaymentAttemptKey", () => {
@@ -213,5 +215,34 @@ describe("pending payment attempts (durable per-attempt registry, survives remou
     } finally {
       vi.restoreAllMocks();
     }
+  });
+});
+
+describe("debtEditProblem + debtIsFullyPaid (audit L-M3)", () => {
+  const active = { is_active: true, total_paid: 400 };
+  const base = { name: "Car Loan", principal: 1000, interest_rate: 10, tenure_months: 12, emi_amount: 87.92 };
+  it("accepts a valid edit", () => {
+    expect(debtEditProblem(active, base)).toBeNull();
+  });
+  it("rejects a negative rate and a non-positive tenure (creation validation reused)", () => {
+    expect(debtEditProblem(active, { ...base, interest_rate: -1 })).toBe("rateTenure");
+    expect(debtEditProblem(active, { ...base, tenure_months: 0 })).toBe("rateTenure");
+    expect(debtEditProblem(active, { ...base, interest_rate: 101 })).toBe("rateTenure");
+  });
+  it("rejects a principal/total below the payments already made", () => {
+    // total_paid 400; lowering the loan to a 300 zero-interest principal owes 300 < 400.
+    expect(debtEditProblem(active, { ...base, principal: 300, interest_rate: 0, tenure_months: 12, emi_amount: 25 })).toBe("belowPaid");
+  });
+  it("rejects edits to a closed loan", () => {
+    expect(debtEditProblem({ is_active: false, total_paid: 1000 }, base)).toBe("closed");
+  });
+  it("rejects an empty name and a non-positive principal", () => {
+    expect(debtEditProblem(active, { ...base, name: "  " })).toBe("name");
+    expect(debtEditProblem(active, { ...base, principal: 0 })).toBe("principal");
+  });
+  it("recalculates completion after an edit (paise-exact)", () => {
+    // Paid 400 of a 400.00 repayable loan: fully paid after the edit lowers principal.
+    expect(debtIsFullyPaid({ principal: 400, total_paid: 400, interest_rate: 0, tenure_months: 10, emi_amount: 40 })).toBe(true);
+    expect(debtIsFullyPaid({ principal: 1000, total_paid: 400, interest_rate: 0 })).toBe(false);
   });
 });
