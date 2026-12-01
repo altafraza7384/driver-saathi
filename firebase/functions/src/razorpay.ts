@@ -472,7 +472,50 @@ export const confirmRazorpaySubscription = onCall(
   },
 );
 
-export const getSubscriptionStatus = onCall({ region: REGION }, async (req) => { const uid = requireVerifiedDriver(req); const snap = await db.doc(`subscriptions/${uid}`).get(); const d = snap.data(); if (!d) return { status: null, planInterval: null }; return { status: asString(d.status), planInterval: asString(d.planInterval) }; });
+export const getSubscriptionStatus = onCall(
+  { region: REGION, secrets: [RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET] },
+  async (req) => {
+    const uid = requireVerifiedDriver(req);
+    const ref = db.doc(`subscriptions/${uid}`);
+    const snap = await ref.get();
+    const d = snap.data();
+    if (!d) return { status: null, planInterval: null };
+    let status = asString(d.status) ?? "";
+    // Audit BI-M3: reconcile against Razorpay on reads, so an approved
+    // mandate (authenticated) or an activated subscription is recognized
+    // immediately - not only when the webhook or the first charge lands.
+    // Forward-only along created -> pending -> authenticated -> active:
+    // local cancelling/terminal states are never overwritten, terminal
+    // provider states stay webhook-driven, and a provider error falls
+    // back to the stored status instead of failing the read.
+    const rzpId = asString(d.razorpaySubscriptionId);
+    const frozen = ["cancelling", "cancelled", "completed", "expired"].includes(status);
+    if (rzpId && !frozen && status !== "active") {
+      try {
+        const current = await rzp("/subscriptions/" + rzpId, "GET");
+        const provider = asString(current.status);
+        const rank = (v: string) => ["created", "pending", "authenticated", "active"].indexOf(v);
+        if (provider && rank(provider) > rank(status)) {
+          status = provider;
+          await ref.set({ status: provider, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+          if (provider === "active") {
+            // Mirror the activated webhook's access grant.
+            const adminPlanId = asString(d.adminPlanId);
+            const plan = adminPlanId ? await db.doc(`subscription_plans/${adminPlanId}`).get() : null;
+            const userRef = db.doc(`users/${uid}`);
+            const user = await userRef.get();
+            if (user.exists && adminPlanId && plan?.exists && plan.get("deleting") !== true) {
+              await userRef.update({ subscription_plan_id: adminPlanId });
+            }
+          }
+        }
+      } catch (e) {
+        console.error("getSubscriptionStatus: Razorpay reconciliation failed", { message: String((e as Error)?.message ?? e).slice(0, 200) });
+      }
+    }
+    return { status: status || null, planInterval: asString(d.planInterval) };
+  },
+);
 
 // Clear cancel path (part of launch terms): cancels at the end of the
 // current billing cycle by default, so the user keeps paid access until
