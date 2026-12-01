@@ -17,6 +17,8 @@ import { useToast } from "@/hooks/use-toast";
 import { localToday } from "@/lib/budgets";
 import {
   clearPendingPaymentAttempt,
+  debtEditProblem,
+  debtIsFullyPaid,
   debtRemainingPaise,
   debtTotalRepayable,
   loadPendingPaymentAttempts,
@@ -255,13 +257,40 @@ export default function DebtsPage() {
       r !== toAmount(editDebt.interest_rate) ||
       m !== toAmount(editDebt.tenure_months);
     const emi = inputsChanged ? calculateEMI(p, r, m) : toAmount(editDebt.emi_amount);
+    const finalEmi = Math.round(emi * 100) / 100;
+
+    // Audit L-M3: edits reuse the creation validation, plus two edit-specific
+    // guards: a closed loan cannot be edited, and the new total repayable
+    // must not fall below the payments already made. (English-only strings,
+    // like the custom-EMI message in handleAdd.)
+    const problem = debtEditProblem(editDebt, {
+      name: editName, principal: p, interest_rate: r, tenure_months: m, emi_amount: finalEmi,
+    });
+    if (problem) {
+      const msg =
+        problem === "closed" ? "This loan is already closed and cannot be edited." :
+        problem === "belowPaid" ? "The new total is less than the payments already made." :
+        problem === "name" ? t("form.nameRequired") :
+        problem === "rateTenure" ? t("form.rateTenureInvalid") :
+        t("form.amountPositive");
+      toast({ title: t("form.checkInput"), description: msg, variant: "destructive" });
+      setEditErrors(problem === "principal" || problem === "belowPaid" ? { principal: msg } : {});
+      setSaving(false);
+      return;
+    }
 
     const { error } = await db.from("debts").update({
       name: editName,
       principal: p,
       interest_rate: r,
       tenure_months: m,
-      emi_amount: Math.round(emi * 100) / 100,
+      emi_amount: finalEmi,
+      // Audit L-M3: completion is recalculated after every edit, the same
+      // way as after a payment (paise comparison against total repayable).
+      is_active: !debtIsFullyPaid({
+        principal: p, total_paid: editDebt.total_paid,
+        interest_rate: r, tenure_months: m, emi_amount: finalEmi,
+      }),
     }).eq("id", editDebt.id);
 
     if (error) {

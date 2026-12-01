@@ -8,12 +8,28 @@ service firebase.storage {
         || (firestore.exists(/databases/(default)/documents/roles/$(request.auth.uid))
           && firestore.get(/databases/(default)/documents/roles/$(request.auth.uid)).data.roles.hasAny(['admin'])));
     }
+    // Blocked-account check: the users/{uid} profile doc's is_blocked flag,
+    // mirroring firestore.rules. A missing profile doc or a missing field
+    // counts as NOT blocked (same documented intent as firestore.rules).
+    function isBlocked() {
+      return request.auth != null
+        && firestore.exists(/databases/(default)/documents/users/$(request.auth.uid))
+        && firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.get('is_blocked', false) == true;
+    }
     // Mirrors public Supabase buckets: anyone may read, only owner writes own folder.
     match /avatars/{uid}/{file} {
       allow read: if true;
+      // H-M5: eligibility + per-account cap. Blocked accounts cannot upload at
+      // all. The object name is fixed to 'avatar', so each account can hold at
+      // most ONE avatar object (a new upload overwrites the old one) — this is
+      // the account quota, since Storage rules cannot count existing objects.
       allow create, update: if request.auth != null && request.auth.uid == uid
+        && !isBlocked()
+        && file == 'avatar'
         && request.resource.size < 5 * 1024 * 1024 && request.resource.contentType.matches('image/.*');
       // Deleting an object has no request.resource, so it needs its own rule.
+      // Any old arbitrarily-named object stays deletable by its owner so
+      // account deletion / cleanup keeps working.
       allow delete: if request.auth != null && request.auth.uid == uid;
     }
     match /marketplace/{file=**} {

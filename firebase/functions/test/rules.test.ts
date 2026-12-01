@@ -331,3 +331,33 @@ describe("Car SOS request rules (no quotas)", () => {
     await assertFails(updateDoc(doc(env.authenticatedContext("mech1").firestore(), `sos_requests/${id}`), { status: "arrived" }));
   });
 });
+
+describe("push subscription destinations (audit H-M6)", () => {
+  const sub = (endpoint: unknown, extra: Record<string, unknown> = {}) => ({
+    user_id: "alice", endpoint, p256dh: "k", auth: "a", ...extra,
+  });
+  it("owner can register a supported web push endpoint", async () => {
+    const db = env.authenticatedContext("alice").firestore();
+    await assertSucceeds(setDoc(doc(db, "users/alice/push_subscriptions/s1"), sub("https://fcm.googleapis.com/fcm/send/abc")));
+    await assertSucceeds(setDoc(doc(db, "users/alice/push_subscriptions/s2"), sub("https://updates.push.services.mozilla.com/wpush/v2/xyz")));
+  });
+  it("owner can register a native fcm:// token", async () => {
+    const db = env.authenticatedContext("alice").firestore();
+    await assertSucceeds(setDoc(doc(db, "users/alice/push_subscriptions/s3"), sub("fcm://tok123", { p256dh: "native", auth: "native" })));
+  });
+  it("an internal/private URL is rejected", async () => {
+    const db = env.authenticatedContext("alice").firestore();
+    await assertFails(setDoc(doc(db, "users/alice/push_subscriptions/s4"), sub("https://169.254.169.254/latest/meta-data")));
+    await assertFails(setDoc(doc(db, "users/alice/push_subscriptions/s5"), sub("http://localhost:8080/x")));
+  });
+  it("a lookalike or protocol-relative URL is rejected", async () => {
+    const db = env.authenticatedContext("alice").firestore();
+    await assertFails(setDoc(doc(db, "users/alice/push_subscriptions/s6"), sub("https://fcm.googleapis.com.evil.com/x")));
+    await assertFails(setDoc(doc(db, "users/alice/push_subscriptions/s7"), sub("//fcm.googleapis.com/x")));
+  });
+  it("missing keys or an oversized endpoint are rejected", async () => {
+    const db = env.authenticatedContext("alice").firestore();
+    await assertFails(setDoc(doc(db, "users/alice/push_subscriptions/s8"), { user_id: "alice", endpoint: "https://fcm.googleapis.com/x" }));
+    await assertFails(setDoc(doc(db, "users/alice/push_subscriptions/s9"), sub("https://fcm.googleapis.com/" + "a".repeat(1100))));
+  });
+});
