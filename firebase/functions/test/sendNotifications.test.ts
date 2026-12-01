@@ -117,3 +117,23 @@ describe("sendNotifications (in-memory Firestore)", () => {
     expect(sent.length).toBe(1);
   });
 });
+
+describe("sendNotifications recurring bills (audit L-M7)", () => {
+  it("advances a recurring bill's notify_at to the next period after a delivered push", async () => {
+    store.set(`users/${UID}/recurring_expenses/b1`, { name: "Rent", amount: 500, due_day: 1, is_active: true, notify_at: "2026-11-01T03:30:00.000Z" });
+    await runAt("2026-11-01T03:35:00.000Z");
+    expect(sent.length).toBe(1);
+    expect(store.get(`users/${UID}/recurring_expenses/b1`).notify_at).toBe("2026-12-01T03:30:00.000Z");
+    // The next run neither resends the old period nor fires the new one early.
+    await runAt("2026-11-01T03:40:00.000Z");
+    expect(sent.length).toBe(1);
+  });
+  it("does not advance notify_at when delivery fails, so the next run retries", async () => {
+    store.set(`users/${UID}/recurring_expenses/b2`, { name: "Rent", amount: 500, due_day: 1, is_active: true, notify_at: "2026-11-01T03:30:00.000Z" });
+    store.delete(`users/${UID}/push_subscriptions/p1`);
+    await runAt("2026-11-01T03:35:00.000Z");
+    expect(sent.length).toBe(0);
+    expect(store.get(`users/${UID}/recurring_expenses/b2`).notify_at).toBe("2026-11-01T03:30:00.000Z");
+    expect([...store.keys()].some((k) => k.includes("sentNotifications"))).toBe(false);
+  });
+});
