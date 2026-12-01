@@ -178,6 +178,12 @@ function paymentDocs() {
     .map(([, entry]) => entry.data);
 }
 
+function expenseDocs() {
+  return [...fake.store.entries()]
+    .filter(([path]) => path.startsWith(`users/${USER_ID}/transactions/`))
+    .map(([path, entry]) => ({ path, data: entry.data }));
+}
+
 beforeEach(() => {
   fake.reset();
 });
@@ -195,6 +201,9 @@ describe("recordDebtPaymentInTransaction (real callback, faithful fake Firestore
     expect(paymentDocs()).toHaveLength(1);
     expect(paymentDocs()[0]).toMatchObject({ debt_id: DEBT_ID, amount: 100 });
     expect(readDebt()?.total_paid).toBe(100);
+    // Audit L-M2: the linked expense is written in the same transaction.
+    expect(expenseDocs()).toHaveLength(1);
+    expect(expenseDocs()[0].data).toMatchObject({ type: "expense", category: "EMI", amount: 100, description: "EMI payment (loan)" });
   });
 
   it("same attempt key twice is idempotent: one doc, balance moved once", async () => {
@@ -321,5 +330,32 @@ describe("getDebtPaymentByAttempt (real read, faithful fake Firestore)", () => {
     expect(
       await getDebtPaymentByAttempt({ userId: USER_ID, debtId: DEBT_ID, attemptKey: "other" }),
     ).toBeNull();
+  });
+});
+
+describe("recordDebtPaymentInTransaction linked expense (audit L-M2)", () => {
+  it("a retried attempt never double-counts the expense", async () => {
+    seedDebt();
+    await recordDebtPaymentInTransaction({ userId: USER_ID, debtId: DEBT_ID, attemptKey: "k1", amount: 100 });
+    const second = await recordDebtPaymentInTransaction({ userId: USER_ID, debtId: DEBT_ID, attemptKey: "k1", amount: 100 });
+    expect(second.alreadyRecorded).toBe(true);
+    expect(paymentDocs()).toHaveLength(1);
+    expect(expenseDocs()).toHaveLength(1);
+  });
+  it("the expense carries the loan name and today as the date", async () => {
+    seedDebt({ name: "Car Loan" });
+    await recordDebtPaymentInTransaction({ userId: USER_ID, debtId: DEBT_ID, attemptKey: "k2", amount: 50 });
+    const exp = expenseDocs();
+    expect(exp).toHaveLength(1);
+    expect(exp[0].data).toMatchObject({ type: "expense", category: "EMI", amount: 50, description: "EMI payment (Car Loan)" });
+    expect(String(exp[0].data.transaction_date)).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  });
+  it("an overpayment still writes nothing - no payment, no expense (atomic)", async () => {
+    seedDebt();
+    await expect(
+      recordDebtPaymentInTransaction({ userId: USER_ID, debtId: DEBT_ID, attemptKey: "k3", amount: 99999 }),
+    ).rejects.toThrow();
+    expect(paymentDocs()).toHaveLength(0);
+    expect(expenseDocs()).toHaveLength(0);
   });
 });
