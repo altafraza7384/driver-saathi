@@ -2,7 +2,7 @@
 // "Done!". Success wording is reserved for confirmed work.
 import { describe, it, expect, vi, afterEach } from "vitest";
 
-const mocks = vi.hoisted(() => ({ consumeQuota: vi.fn(async () => true), add: vi.fn(async () => ({})) }));
+const mocks = vi.hoisted(() => ({ consumeQuota: vi.fn(async () => true), add: vi.fn(async () => ({})), claims: new Map<string, unknown>() }));
 vi.mock("firebase-functions/v2/https", async (importOriginal) => {
   const actual = await importOriginal<any>();
   return { ...actual, onCall: (_opts: any, handler: any) => handler };
@@ -10,7 +10,15 @@ vi.mock("firebase-functions/v2/https", async (importOriginal) => {
 const emptySnap = { docs: [] as any[] };
 const collStub = { where: () => ({ get: async () => emptySnap }), get: async () => emptySnap, add: mocks.add };
 vi.mock("../src/shared", () => ({
-  db: { collection: () => ({ doc: () => ({ collection: () => collStub }) }) },
+  db: {
+    collection: () => ({ doc: () => ({ collection: () => collStub }) }),
+    // B-M3 op claims (ai_op_claims): in-memory stand-in for the transaction.
+    doc: (path: string) => ({ path, delete: async () => { mocks.claims.delete(path); } }),
+    runTransaction: async (fn: any) => fn({
+      get: async (ref: any) => ({ exists: mocks.claims.has(ref.path) }),
+      set: (ref: any, data: any) => { mocks.claims.set(ref.path, data); },
+    }),
+  },
   requireVerifiedDriver: () => "test-uid",
   consumeQuota: mocks.consumeQuota,
   getAiLimits: async () => ({ chat: 100, financeAi: 100 }),
@@ -28,7 +36,7 @@ const reply = (content: string, calls: Array<{ name: string; args: string }> = [
   }));
 };
 
-afterEach(() => { vi.unstubAllGlobals(); mocks.add.mockClear(); });
+afterEach(() => { vi.unstubAllGlobals(); mocks.add.mockClear(); mocks.claims.clear(); });
 
 describe("A-M10: no false Done", () => {
   it("unparseable tool args + empty reply -> honest not-saved, never Done", async () => {
