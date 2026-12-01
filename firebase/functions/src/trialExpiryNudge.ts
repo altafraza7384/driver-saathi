@@ -91,13 +91,16 @@ async function sendTrialExpiryNudge(): Promise<void> {
     const subsSnap = await db
       .collection(`users/${userDoc.id}/push_subscriptions`)
       .get();
-    const tokens = [
-      ...new Set(
-        subsSnap.docs
-          .map((d) => extractFcmToken(d.get("endpoint")))
-          .filter((t): t is string => t !== null),
-      ),
-    ];
+    // Keep each token's doc ref: permanently-dead tokens are deleted
+    // after the send (same as sendNotifications).
+    const seen = new Set<string>();
+    const tokens: Array<{ token: string; ref: any }> = [];
+    for (const d of subsSnap.docs) {
+      const token = extractFcmToken(d.get("endpoint"));
+      if (!token || seen.has(token)) continue;
+      seen.add(token);
+      tokens.push({ token, ref: d.ref });
+    }
     if (tokens.length === 0) continue;
     // Exactly-once: claim the uid+milestone marker in a transaction.
     const logRef = db.doc(`trial_expiry_push_log/${userDoc.id}_${hit.milestone}`);
@@ -115,10 +118,15 @@ async function sendTrialExpiryNudge(): Promise<void> {
       }
     });
     if (!claimed) continue;
+    // Audit L-M14: track DELIVERED separately from ATTEMPTED. Only a
+    // milestone that reached at least one device is marked complete; if
+    // every send failed, the claim is released so the next daily run
+    // retries instead of the milestone being lost forever.
+    let delivered = 0;
     for (const batch of chunkTokens(tokens)) {
       const res = await getMessaging().sendEach(
-        batch.map((token) => ({
-          token,
+        batch.map((b) => ({
+          token: b.token,
           notification: { title: "Driver Saathi", body: hit.body },
           data: { url: "/plans" },
           android: { priority: "high", notification: { channelId: "reminders" } },
@@ -126,16 +134,25 @@ async function sendTrialExpiryNudge(): Promise<void> {
       );
       // Log failures only: a failed send must not throw the run, or a
       // retry would double-push the users that already got it.
-      res.responses.forEach((r) => {
-        if (!r.success) {
-          console.error("trialExpiryNudge: send failed", {
-            uid: userDoc.id,
-            code: r.error?.code ?? "error",
-          });
+      for (let i = 0; i < batch.length; i++) {
+        const r = res.responses[i];
+        if (r.success) { delivered++; continue; }
+        console.error("trialExpiryNudge: send failed", {
+          uid: userDoc.id,
+          code: r.error?.code ?? "error",
+        });
+        if (r.error?.code === "messaging/registration-token-not-registered" || r.error?.code === "messaging/invalid-registration-token") {
+          await batch[i].ref.delete().catch(() => undefined);
         }
-      });
+      }
     }
-    await logRef.set({ sent_at: new Date().toISOString() }, { merge: true });
+    if (delivered > 0) {
+      await logRef.set({ sent_at: new Date().toISOString(), delivered }, { merge: true });
+    } else {
+      // Nothing reached a device: release the claim so tomorrow's run
+      // retries this milestone instead of skipping it as complete.
+      await logRef.delete().catch(() => undefined);
+    }
   }
 }
 
