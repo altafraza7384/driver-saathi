@@ -69,6 +69,7 @@ import { firebaseAuth, firebaseDb, firebaseStorage, firebaseFunctions, isLogoutW
 import { isAdminOnlyAccount } from "@/lib/admin-only";
 import { formatINR, toAmount } from "@/lib/currency";
 import { debtPaymentId, debtTotalRepayablePaise, toPaise } from "@/lib/debts";
+import { localToday } from "@/lib/budgets";
 
 /* ---------------------------------- errors --------------------------------- */
 
@@ -1144,9 +1145,10 @@ export async function getDebtPaymentByAttempt(args: {
  * previous payment if the commit actually landed.
  *
  * Rules (firebase/firestore.rules, unchanged): the debt read, the
- * payment create (user_id == uid) and the debt update are all allowed
- * for the owner under the users/{uid}/{collection}/{docId} match, which
- * lists both 'debts' and 'debt_payments' in ownedCollections().
+ * payment create (user_id == uid), the debt update and the linked expense
+ * create are all allowed for the owner under the
+ * users/{uid}/{collection}/{docId} match, which lists 'debts',
+ * 'debt_payments' and 'transactions' in ownedCollections().
  */
 export async function recordDebtPaymentInTransaction(args: {
   userId: string;
@@ -1215,6 +1217,25 @@ export async function recordDebtPaymentInTransaction(args: {
       is_active: !isFullyPaid,
       updated_at: now,
     });
+    // Audit L-M2: the linked expense in the SAME transaction, so every EMI
+    // payment appears once in the expenses list. The doc id is deterministic
+    // per attempt (emi_<payment doc id>) and this branch only runs when the
+    // payment did not already exist, so a retried attempt never double-counts.
+    const loanName = typeof data.name === "string" && data.name.trim() ? data.name.trim() : "loan";
+    tx.set(
+      doc(firebaseDb, "users", userId, "transactions", `emi_${debtPaymentId(debtId, attemptKey)}`),
+      clean({
+        user_id: userId,
+        type: "expense",
+        amount,
+        category: "EMI",
+        platform: null,
+        description: `EMI payment (${loanName})`,
+        transaction_date: localToday(),
+        created_at: now,
+        updated_at: now,
+      }),
+    );
     return { newTotalPaid, isFullyPaid, alreadyRecorded: false };
   });
 }
