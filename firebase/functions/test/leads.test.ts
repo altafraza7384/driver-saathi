@@ -76,3 +76,26 @@ describe("dedupeInsuranceLead server checks (audit P1-4)", () => {
     expect(await create("dup", { phone: "+919876543210", vehicle_number: "mh12ab1234" })).toBeUndefined();
   });
 });
+
+describe("dedupeInsuranceLead concurrent duplicates (audit B-M7)", () => {
+  const twin = { user_id: "u1", status: "new", phone: "9876543210", vehicle_number: "MH12AB1234", created_at: iso(0) };
+  async function runTrigger(id: string) {
+    const { dedupeInsuranceLead } = await import("../src/leads");
+    const path = `insurance_leads/${id}`;
+    const snap = { id, ref: refOf(path), data: () => store.get(path), createTime: { toDate: () => new Date(NOW) } };
+    await (dedupeInsuranceLead as any)({ data: snap });
+  }
+  it("two identical leads decided at the same time: exactly one survives", async () => {
+    store.set("insurance_leads/twinA", { ...twin });
+    store.set("insurance_leads/twinB", { ...twin });
+    await runTrigger("twinA");
+    await runTrigger("twinB");
+    const survivors = [...store.keys()].filter((k) => k.startsWith("insurance_leads/twin"));
+    expect(survivors).toEqual(["insurance_leads/twinA"]); // smaller id wins, deterministically
+  });
+  it("a clearly older duplicate removes the new lead even when the new one has the smaller id", async () => {
+    store.set("insurance_leads/zz_old", { user_id: "u1", status: "new", phone: "9876543210", vehicle_number: "MH12AB1234", created_at: iso(2 * HOUR) });
+    expect(await create("aa_new", { phone: "9876543210", vehicle_number: "MH12AB1234", created_at: iso(0) })).toBeUndefined();
+    expect(store.has("insurance_leads/zz_old")).toBe(true);
+  });
+});

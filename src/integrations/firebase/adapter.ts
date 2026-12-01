@@ -69,6 +69,7 @@ import { firebaseAuth, firebaseDb, firebaseStorage, firebaseFunctions, isLogoutW
 import { isAdminOnlyAccount } from "@/lib/admin-only";
 import { formatINR, toAmount } from "@/lib/currency";
 import { debtPaymentId, debtTotalRepayablePaise, toPaise } from "@/lib/debts";
+import { budgetDocId, localToday } from "@/lib/budgets";
 
 /* ---------------------------------- errors --------------------------------- */
 
@@ -912,6 +913,12 @@ class QueryBuilder implements PromiseLike<Result> {
       if (id) {
         delete data.id;
         await setDoc(doc(collRef, id), data);
+      } else if (this.table === "budgets" && typeof data.month === "string" && typeof data.category === "string") {
+        // Audit L-M4: one budget doc per user/month/category via a
+        // deterministic id (budgetDocId). A duplicate insert updates the
+        // existing budget's limit instead of creating a second document
+        // that would inflate totals and double-count spending.
+        await setDoc(doc(collRef, budgetDocId(data.month, data.category)), data, { merge: true });
       } else {
         await addDoc(collRef, data);
       }
@@ -1144,9 +1151,10 @@ export async function getDebtPaymentByAttempt(args: {
  * previous payment if the commit actually landed.
  *
  * Rules (firebase/firestore.rules, unchanged): the debt read, the
- * payment create (user_id == uid) and the debt update are all allowed
- * for the owner under the users/{uid}/{collection}/{docId} match, which
- * lists both 'debts' and 'debt_payments' in ownedCollections().
+ * payment create (user_id == uid), the debt update and the linked expense
+ * create are all allowed for the owner under the
+ * users/{uid}/{collection}/{docId} match, which lists 'debts',
+ * 'debt_payments' and 'transactions' in ownedCollections().
  */
 export async function recordDebtPaymentInTransaction(args: {
   userId: string;
@@ -1215,11 +1223,73 @@ export async function recordDebtPaymentInTransaction(args: {
       is_active: !isFullyPaid,
       updated_at: now,
     });
+    // Audit L-M2: the linked expense in the SAME transaction, so every EMI
+    // payment appears once in the expenses list. The doc id is deterministic
+    // per attempt (emi_<payment doc id>) and this branch only runs when the
+    // payment did not already exist, so a retried attempt never double-counts.
+    const loanName = typeof data.name === "string" && data.name.trim() ? data.name.trim() : "loan";
+    tx.set(
+      doc(firebaseDb, "users", userId, "transactions", `emi_${debtPaymentId(debtId, attemptKey)}`),
+      clean({
+        user_id: userId,
+        type: "expense",
+        amount,
+        category: "EMI",
+        platform: null,
+        description: `EMI payment (${loanName})`,
+        transaction_date: localToday(),
+        created_at: now,
+        updated_at: now,
+      }),
+    );
     return { newTotalPaid, isFullyPaid, alreadyRecorded: false };
   });
 }
 
 /* --------------------------------- export ---------------------------------- */
+
+/**
+ * Audit L-M16: warn a mechanic atomically. Two moderators warning the same
+ * mechanic at once used to read the same count, both write count+1, and the
+ * second write erased the first's history entry. The increment, the history
+ * append and the strike-limit hold now happen in ONE Firestore transaction:
+ * a concurrent warn retries on the other's committed value, so both
+ * warnings are recorded and the count moves twice.
+ *
+ * Rules (firebase/firestore.rules, unchanged): admins may update any
+ * mechanics field, so the admin's session runs this transaction directly.
+ */
+export async function warnMechanicInTransaction(args: {
+  mechanicId: string;
+  reason: string;
+  by: string;
+  strikeLimit: number;
+}): Promise<{ warnings: number; held: boolean }> {
+  const { mechanicId, reason, by, strikeLimit } = args;
+  const ref = doc(firebaseDb, "mechanics", mechanicId);
+  return runTransaction(firebaseDb, async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists()) {
+      throw new Error("Mechanic not found");
+    }
+    const data = snap.data() as Record<string, unknown>;
+    const warnings = (typeof data.warnings === "number" && Number.isFinite(data.warnings) ? data.warnings : 0) + 1;
+    const history = Array.isArray(data.warning_history) ? data.warning_history : [];
+    const now = new Date().toISOString();
+    const patch: Record<string, unknown> = {
+      warnings,
+      warning_history: [...history, { reason, at: now, by }],
+    };
+    const held = warnings >= strikeLimit;
+    if (held) {
+      patch.status = "held";
+      patch.held_at = now;
+      patch.held_reason = reason;
+    }
+    tx.update(ref, patch);
+    return { warnings, held };
+  });
+}
 
 export const firebaseBackend = {
   from: (table: string) => new QueryBuilder(table),

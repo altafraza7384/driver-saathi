@@ -69,6 +69,21 @@ export function splitLocation(lat: number, lng: number) {
   };
 }
 
+/**
+ * Digits for a wa.me link (A-M6): Indian mobiles normalized to country
+ * code 91. A stored 10-digit number used to build wa.me/<10 digits>, an
+ * incomplete link WhatsApp cannot route. Accepts "98765 43210",
+ * "+91 98765 43210" and "09876543210"; returns null when the number is
+ * not a recognizable Indian mobile, so callers can fall back to a
+ * recipient-less share instead of a broken recipient link.
+ */
+export function toWhatsAppNumber(phone: string): string | null {
+  let digits = phone.replace(/\D/g, "");
+  if (digits.length === 12 && digits.startsWith("91")) digits = digits.slice(2);
+  if (digits.length === 11 && digits.startsWith("0")) digits = digits.slice(1);
+  return /^[6-9]\d{9}$/.test(digits) ? `91${digits}` : null;
+}
+
 export function isValidPhone(phone: string): boolean {
   // Same strict rule as insurance leads: 10 digits starting 6–9 after
   // stripping a +91/91 prefix. The old ">= 10 digits" check accepted

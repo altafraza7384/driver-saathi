@@ -3,11 +3,11 @@ import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { onDocumentCreated } from "firebase-functions/v2/firestore";
 import { getMessaging } from "firebase-admin/messaging";
-import { announcementMatchesAudience, extractFcmToken, chunkTokens } from "./announcements";
+import { announcementMatchesAudience, extractFcmToken, chunkTokens, isSupportedPushEndpoint, MAX_PUSH_SUBSCRIPTIONS_PER_USER } from "./announcements";
 import { defineSecret } from "firebase-functions/params";
 import webpush from "web-push";
 import { db, auth, requireUser, requireRecentLogin, requireAdmin, deleteUserData, assertNoLiveMechanicAssignment } from "./shared";
-import { notifyQueryBounds, isDueNow } from "./notifyTime";
+import { notifyQueryBounds, isDueNow, nextMonthlyNotifyAt } from "./notifyTime";
 import { toNotifLang, reminderTitle, dueDetail, type NotifLang } from "./notifLang";
 
 export { chat, financeAi } from "./ai";
@@ -104,7 +104,7 @@ export const adminDeleteMechanic = onCall({ region: REGION }, async (req) => {
   return { success: true };
 });
 
-type Due = { uid: string; source: string; id: string; notifyAt: string; title: string; body: string; url: string; item: string; label: string; desc: string | null; amount: number | null };
+type Due = { uid: string; source: string; id: string; notifyAt: string; ref: any; dueDay: number | null; title: string; body: string; url: string; item: string; label: string; desc: string | null; amount: number | null };
 // Notification title/body are localized per user (see notifLang.ts):
 // title = saved name + " Reminder" in the user's language (or the type
 // when the item has no name). No emoji: the shade reads cleaner that way.
@@ -154,7 +154,10 @@ export const sendNotifications = onSchedule(
         // (it needs the users doc, read in the next loop).
         const amountRaw = d.get("emi_amount") ?? d.get("amount") ?? d.get("target_amount") ?? null;
         const amount = typeof amountRaw === "number" && Number.isFinite(amountRaw) && amountRaw > 0 ? amountRaw : null;
-        due.push({ uid, source: col, id: d.id, notifyAt: d.get("notify_at"), title: "", body: "", url, item: String(name), label, desc: ((d.get("description") ?? d.get("note")) as string | null) ?? null, amount });
+        const dueDayRaw = col === "recurring_expenses" ? d.get("due_day") : null;
+        due.push({ uid, source: col, id: d.id, notifyAt: d.get("notify_at"), ref: d.ref,
+          dueDay: typeof dueDayRaw === "number" && Number.isFinite(dueDayRaw) ? dueDayRaw : null,
+          title: "", body: "", url, item: String(name), label, desc: ((d.get("description") ?? d.get("note")) as string | null) ?? null, amount });
       }
     }
     // Rich, CRED-style body: first name + detail, so the shade shows a
@@ -190,7 +193,7 @@ export const sendNotifications = onSchedule(
     // "was it sent, to how many devices, and why not" is answerable from
     // Logs Explorer without reading Firestore.
     const runId = `${now.getTime()}-${Math.random().toString(36).slice(2, 10)}`;
-    const summary = { due: due.length, sent: 0, alreadySent: 0, claimInFlight: 0, noDevices: 0, failed: 0 };
+    const summary = { due: due.length, sent: 0, alreadySent: 0, claimInFlight: 0, noDevices: 0, failed: 0, subsTrimmed: 0, endpointsRejected: 0 };
     for (const n of due) {
       const key = `${n.source}_${n.id}_${n.notifyAt}`.replace(/[/:.]/g, "-");
       const sentRef = db.doc(`users/${n.uid}/sentNotifications/${key}`);
@@ -219,14 +222,32 @@ export const sendNotifications = onSchedule(
       let ok = false;
       const result = { fcmTokens: 0, webSubs: 0, fcmOk: 0, webOk: 0, errors: [] as string[] };
       const fcm: Array<{ token: string; ref: any }> = [];
-      for (const s of subs.docs) {
+      // H-M6: cap registrations per user. Anything beyond the cap can never
+      // be a device the user still needs, so excess docs are deleted, not
+      // just ignored (a user could otherwise register unlimited rows).
+      const subDocs = subs.docs;
+      for (const extra of subDocs.slice(MAX_PUSH_SUBSCRIPTIONS_PER_USER)) {
+        summary.subsTrimmed++;
+        await extra.ref.delete().catch(() => undefined);
+      }
+      for (const s of subDocs.slice(0, MAX_PUSH_SUBSCRIPTIONS_PER_USER)) {
         const endpoint = s.get("endpoint") as string;
         const fcmToken = extractFcmToken(endpoint);
         if (fcmToken) { fcm.push({ token: fcmToken, ref: s.ref }); continue; }
+        // H-M6: never let a user-chosen URL reach web-push. An unsupported
+        // destination (internal/private/lookalike) can never deliver a
+        // legitimate push, so the row is deleted, not just skipped.
+        if (!isSupportedPushEndpoint(endpoint)) {
+          summary.endpointsRejected++;
+          await s.ref.delete().catch(() => undefined);
+          continue;
+        }
         result.webSubs++;
         try {
+          // H-M6: explicit timeout — a hanging push endpoint must not stall
+          // the whole notification run.
           await webpush.sendNotification({ endpoint, keys: { p256dh: s.get("p256dh"), auth: s.get("auth") } },
-            JSON.stringify({ title: n.title, body: n.body, url: n.url }));
+            JSON.stringify({ title: n.title, body: n.body, url: n.url }), { timeout: 5000 });
           ok = true; result.webOk++;
         } catch (e: any) {
           result.errors.push(`web:${e?.statusCode ?? "error"}`);
@@ -277,6 +298,17 @@ export const sendNotifications = onSchedule(
       console.log("sendNotifications: item", { uid: n.uid, source: n.source, id: n.id, notify_at: n.notifyAt,
         outcome: ok ? "sent" : subs.size ? "failed" : "no_devices", ...result });
       if (ok) await sentRef.update({ sent_at: new Date().toISOString() }); else await sentRef.delete(); // allow retry
+      // Audit L-M7: a recurring bill must fire EVERY period. After a
+      // delivered push, advance the bill's notify_at to its next period.
+      // On failure the claim was deleted and notify_at stays, so the next
+      // run retries (retries preserved). The claim key embeds the old
+      // notify_at, so the next period sends under a fresh key and can
+      // never be swallowed by this period's claim.
+      if (ok && n.source === "recurring_expenses") {
+        const next = nextMonthlyNotifyAt(n.notifyAt, n.dueDay, now);
+        if (next) await n.ref.update({ notify_at: next }).catch((e: any) =>
+          console.error("sendNotifications: recurring advance failed", { id: n.id, message: String(e?.message ?? e).slice(0, 200) }));
+      }
     }
     console.log("sendNotifications: run", { at: now.toISOString(), ...summary });
   });

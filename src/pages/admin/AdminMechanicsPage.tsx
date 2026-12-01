@@ -13,6 +13,7 @@ import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { httpsCallable } from "firebase/functions";
 import { firebaseFunctions } from "@/integrations/firebase/client";
+import { warnMechanicInTransaction } from "@/integrations/firebase/adapter";
 
 type Mechanic = {
   id: string;
@@ -83,6 +84,18 @@ export default function AdminMechanicsPage() {
     qc.invalidateQueries({ queryKey: ["admin_config"] });
   };
 
+  const warnMechanic = useMutation({
+    mutationFn: async ({ id, reason }: { id: string; reason: string }) =>
+      // Audit L-M16: increment + history + hold in one server transaction.
+      warnMechanicInTransaction({ mechanicId: id, reason, by: user?.id ?? "", strikeLimit }),
+    onSuccess: (res, { id }) => {
+      toast.success(res.held ? "Mechanic warned and held (strike limit reached)" : "Mechanic warned");
+      setSelected((s) => (s && s.id === id ? { ...s, warnings: res.warnings, ...(res.held ? { status: "held" } : {}) } as Mechanic : s));
+      refresh();
+    },
+    onError: (e: Error) => toast.error(friendlyErrorMessage(e)),
+  });
+
   const updateMechanic = useMutation({
     mutationFn: async ({ id, patch }: { id: string; patch: Record<string, unknown> }) => {
       const { error } = await db.from("mechanics").update(patch).eq("id", id);
@@ -139,26 +152,7 @@ export default function AdminMechanicsPage() {
   const warn = (m: Mechanic) => {
     const reason = window.prompt("Reason for this warning…");
     if (reason === null || reason.trim() === "") return;
-    const warnings = (m.warnings ?? 0) + 1;
-    const patch: Record<string, unknown> = {
-      warnings,
-      warning_history: [...(m.warning_history ?? []), { reason: reason.trim(), at: new Date().toISOString(), by: user?.id ?? "" }],
-    };
-    const held = warnings >= strikeLimit;
-    if (held) {
-      patch.status = "held";
-      patch.held_at = new Date().toISOString();
-      patch.held_reason = reason.trim();
-    }
-    updateMechanic.mutate(
-      { id: m.id, patch },
-      {
-        onSuccess: () => {
-          toast.success(held ? "Mechanic warned and held (strike limit reached)" : "Mechanic warned");
-          setSelected((s) => (s && s.id === m.id ? { ...s, ...patch } as Mechanic : s));
-        },
-      },
-    );
+    warnMechanic.mutate({ id: m.id, reason: reason.trim() });
   };
 
   const hold = (m: Mechanic) => {

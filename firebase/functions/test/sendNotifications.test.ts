@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import webpush from "web-push";
 
 // In-memory stand-in for the Firestore calls sendNotifications makes, so the
 // real handler runs end to end: query bounds, due check, claim, FCM send.
@@ -115,5 +116,53 @@ describe("sendNotifications (in-memory Firestore)", () => {
     store.set(`users/${UID}/sentNotifications/reminders_r7_2026-11-01T22-58-00-000Z`, { sent_at: null });
     await runAt("2026-11-01T23:00:00.000Z");
     expect(sent.length).toBe(1);
+  });
+});
+
+describe("sendNotifications recurring bills (audit L-M7)", () => {
+  it("advances a recurring bill's notify_at to the next period after a delivered push", async () => {
+    store.set(`users/${UID}/recurring_expenses/b1`, { name: "Rent", amount: 500, due_day: 1, is_active: true, notify_at: "2026-11-01T03:30:00.000Z" });
+    await runAt("2026-11-01T03:35:00.000Z");
+    expect(sent.length).toBe(1);
+    expect(store.get(`users/${UID}/recurring_expenses/b1`).notify_at).toBe("2026-12-01T03:30:00.000Z");
+    // The next run neither resends the old period nor fires the new one early.
+    await runAt("2026-11-01T03:40:00.000Z");
+    expect(sent.length).toBe(1);
+  });
+  it("does not advance notify_at when delivery fails, so the next run retries", async () => {
+    store.set(`users/${UID}/recurring_expenses/b2`, { name: "Rent", amount: 500, due_day: 1, is_active: true, notify_at: "2026-11-01T03:30:00.000Z" });
+    store.delete(`users/${UID}/push_subscriptions/p1`);
+    await runAt("2026-11-01T03:35:00.000Z");
+    expect(sent.length).toBe(0);
+    expect(store.get(`users/${UID}/recurring_expenses/b2`).notify_at).toBe("2026-11-01T03:30:00.000Z");
+    expect([...store.keys()].some((k) => k.includes("sentNotifications"))).toBe(false);
+  });
+});
+
+describe("sendNotifications push-destination hardening (audit H-M6)", () => {
+  it("deletes an unsupported endpoint without sending; supported web push is sent with an explicit timeout", async () => {
+    store.delete(`users/${UID}/push_subscriptions/p1`);
+    store.set(`users/${UID}/push_subscriptions/g1`, { endpoint: "https://fcm.googleapis.com/fcm/send/abc", p256dh: "k", auth: "a" });
+    store.set(`users/${UID}/push_subscriptions/b1`, { endpoint: "https://169.254.169.254/latest/meta-data", p256dh: "k", auth: "a" });
+    store.set(`users/${UID}/reminders/r9`, { title: "Web", notify_at: "2026-11-01T22:58:00.000Z", is_completed: false });
+    (webpush.sendNotification as any).mockClear();
+    await runAt("2026-11-01T23:00:00.000Z");
+    expect((webpush.sendNotification as any).mock.calls.length).toBe(1);
+    const call = (webpush.sendNotification as any).mock.calls[0];
+    expect(call[0].endpoint).toBe("https://fcm.googleapis.com/fcm/send/abc");
+    expect(call[2]).toEqual({ timeout: 5000 });
+    expect(store.has(`users/${UID}/push_subscriptions/b1`)).toBe(false); // rejected row deleted
+    expect(store.has(`users/${UID}/push_subscriptions/g1`)).toBe(true);
+  });
+  it("caps registrations at 10 per user and deletes the excess", async () => {
+    store.delete(`users/${UID}/push_subscriptions/p1`);
+    for (let i = 0; i < 12; i++) {
+      store.set(`users/${UID}/push_subscriptions/f${i}`, { endpoint: `fcm://tok${i}`, p256dh: "native", auth: "native" });
+    }
+    store.set(`users/${UID}/reminders/r10`, { title: "Cap", notify_at: "2026-11-01T22:58:00.000Z", is_completed: false });
+    await runAt("2026-11-01T23:00:00.000Z");
+    expect(sent.length).toBe(10);
+    const remaining = [...store.keys()].filter((k) => k.includes("push_subscriptions"));
+    expect(remaining.length).toBe(10);
   });
 });

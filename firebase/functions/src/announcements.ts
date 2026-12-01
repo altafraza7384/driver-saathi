@@ -38,6 +38,24 @@ export function extractFcmToken(endpoint: unknown): string | null {
   return token ? token : null;
 }
 
+/** H-M6: a user may register at most this many push subscriptions. Ten is
+ *  far above any real device count (phone + a browser or two); registrations
+ *  beyond it are abuse rows and are deleted by the sender, not just ignored. */
+export const MAX_PUSH_SUBSCRIPTIONS_PER_USER = 10;
+
+/** H-M6: supported push destinations only. Native tokens arrive as
+ *  `fcm://<token>`; web push endpoints must be https URLs on a known push
+ *  service host. Anything else — internal/private URLs, lookalike hosts,
+ *  protocol-relative or oversized strings — must never reach web-push,
+ *  because the endpoint chooses where the backend sends the request.
+ *  Keep in sync with validPushSubscription() in firebase/firestore.rules. */
+const WEB_PUSH_ENDPOINT_RE = /^https:\/\/([a-zA-Z0-9-]+\.)*(fcm\.googleapis\.com|updates\.push\.services\.mozilla\.com|notify\.windows\.com|web\.push\.apple\.com)(:[0-9]+)?([/?#].*)?$/;
+export function isSupportedPushEndpoint(endpoint: unknown): boolean {
+  if (typeof endpoint !== "string" || endpoint.length === 0 || endpoint.length > 1024) return false;
+  if (extractFcmToken(endpoint)) return true;
+  return WEB_PUSH_ENDPOINT_RE.test(endpoint);
+}
+
 /** Chunk an array into batches of at most `size` (FCM sendEach limit). */
 export function chunkTokens<T>(tokens: T[], size = 500): T[][] {
   const out: T[][] = [];
