@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { db } from "@/lib/backend";
 import { friendlyErrorMessage } from "@/lib/errors";
-import { isValidPhone } from "@/lib/carSos";
+import { toWhatsAppNumber, isValidPhone } from "@/lib/carSos";
 import { useAuth } from "@/hooks/useAuth";
 import { useI18n } from "@/lib/i18n";
 import { ConfirmDelete } from "@/components/ConfirmDelete";
@@ -59,8 +59,11 @@ export default function SOSPage() {
         const message = `🚨 SOS EMERGENCY! I need help! My live location: ${mapsUrl}`;
         if (contacts.length > 0) {
           const firstContact = contacts[0];
-          const phone = firstContact.phone.replace(/\D/g, "");
-          const waUrl = `https://wa.me/${phone}?text=${encodeURIComponent(message)}`;
+          // A-M6: normalize to the 91-prefixed number; a stored value we
+          // cannot recognize falls back to a recipient-less share rather
+          // than a wa.me link WhatsApp cannot route.
+          const phone = toWhatsAppNumber(firstContact.phone);
+          const waUrl = phone ? `https://wa.me/${phone}?text=${encodeURIComponent(message)}` : `https://wa.me/?text=${encodeURIComponent(message)}`;
           window.open(waUrl, "_blank");
           toast.success(t("sos.openingWhatsappFor", { name: firstContact.name }));
         } else {

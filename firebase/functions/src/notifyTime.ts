@@ -56,3 +56,26 @@ export function isDueNow(value: unknown, now: Date): boolean {
   const ms = t.getTime();
   return ms <= now.getTime() && ms >= now.getTime() - LOOKBACK_MS;
 }
+
+/** Next monthly occurrence of a recurring bill strictly after `after`
+ *  (audit L-M7). Keeps the bill's time-of-day in IST wall clock and its
+ *  due_day clamped to each month's length; falls back to the current
+ *  value's IST day when due_day is missing. Returns a UTC ISO string, or
+ *  null when the current value cannot be read. */
+export function nextMonthlyNotifyAt(current: unknown, dueDay: unknown, after: Date): string | null {
+  const cur = notifyInstant(current);
+  if (!cur) return null;
+  const ist = new Date(cur.getTime() + IST_OFFSET_MIN * 60000);
+  const day = typeof dueDay === "number" && Number.isFinite(dueDay)
+    ? Math.min(31, Math.max(1, Math.trunc(dueDay)))
+    : ist.getUTCDate();
+  const hh = ist.getUTCHours(), mi = ist.getUTCMinutes(), ss = ist.getUTCSeconds();
+  let y = ist.getUTCFullYear(), m = ist.getUTCMonth();
+  const daysIn = (yy: number, mm: number) => new Date(Date.UTC(yy, mm + 1, 0)).getUTCDate();
+  for (let i = 0; i < 36; i++) {
+    const ms = Date.UTC(y, m, Math.min(day, daysIn(y, m)), hh, mi, ss) - IST_OFFSET_MIN * 60000;
+    if (ms > after.getTime()) return new Date(ms).toISOString();
+    m++; if (m === 12) { m = 0; y++; }
+  }
+  return null;
+}

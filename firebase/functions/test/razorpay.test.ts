@@ -466,3 +466,51 @@ describe("createRazorpaySubscription plan reuse (audit P1-7)", () => {
   });
 });
 
+
+describe("getSubscriptionStatus reconciliation (audit BI-M3)", () => {
+  const UID = "u1";
+  beforeEach(() => {
+    store.clear();
+    store.set(`users/${UID}`, { subscription_plan_id: null });
+    store.set("subscription_plans/planA", { is_active: true });
+  });
+  async function statusWith(provider: any) {
+    globalThis.fetch = (async () => ({ ok: true, status: 200, json: async () => provider })) as any;
+    const { getSubscriptionStatus } = await import("../src/razorpay");
+    return (getSubscriptionStatus as any).run({ auth: { uid: UID } });
+  }
+  it("an approved mandate (authenticated) is recognized on read, without waiting for the first charge", async () => {
+    store.set(`subscriptions/${UID}`, { razorpaySubscriptionId: "sub_1", adminPlanId: "planA", status: "created", planInterval: "monthly" });
+    const out = await statusWith({ status: "authenticated" });
+    expect(out.status).toBe("authenticated");
+    expect(store.get(`subscriptions/${UID}`).status).toBe("authenticated");
+    expect(store.get(`users/${UID}`).subscription_plan_id).toBeNull(); // access at activation
+  });
+  it("an active provider state grants access, mirroring the activated webhook", async () => {
+    store.set(`subscriptions/${UID}`, { razorpaySubscriptionId: "sub_1", adminPlanId: "planA", status: "created", planInterval: "monthly" });
+    const out = await statusWith({ status: "active" });
+    expect(out.status).toBe("active");
+    expect(store.get(`users/${UID}`).subscription_plan_id).toBe("planA");
+  });
+  it("a cancelling local status is never overwritten by the provider's still-active state", async () => {
+    store.set(`subscriptions/${UID}`, { razorpaySubscriptionId: "sub_1", adminPlanId: "planA", status: "cancelling", planInterval: "monthly" });
+    const out = await statusWith({ status: "active" });
+    expect(out.status).toBe("cancelling");
+    expect(store.get(`subscriptions/${UID}`).status).toBe("cancelling");
+  });
+  it("a provider error falls back to the stored status instead of failing the read", async () => {
+    store.set(`subscriptions/${UID}`, { razorpaySubscriptionId: "sub_1", adminPlanId: "planA", status: "created", planInterval: "monthly" });
+    globalThis.fetch = (async () => { throw new Error("network down"); }) as any;
+    const { getSubscriptionStatus } = await import("../src/razorpay");
+    const out = await (getSubscriptionStatus as any).run({ auth: { uid: UID } });
+    expect(out.status).toBe("created");
+  });
+  it("no subscription doc means null status and no provider call", async () => {
+    let called = false;
+    globalThis.fetch = (async () => { called = true; throw new Error("must not be called"); }) as any;
+    const { getSubscriptionStatus } = await import("../src/razorpay");
+    const out = await (getSubscriptionStatus as any).run({ auth: { uid: UID } });
+    expect(out.status).toBeNull();
+    expect(called).toBe(false);
+  });
+});

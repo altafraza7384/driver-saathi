@@ -1,12 +1,39 @@
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { defineSecret } from "firebase-functions/params";
 import { z } from "zod";
+import { createHash } from "crypto";
 import { db, requireVerifiedDriver, consumeQuota, getAiLimits } from "./shared";
-import { detectLang, languageHint, istNow, istContextLine, REMINDER_RULES, REMINDER_TOOL, resolveReminder, finalizeReply, type UserLang } from "./aiLogic";
+import { detectLang, languageHint, istNow, istContextLine, REMINDER_RULES, REMINDER_TOOL, resolveReminder, resolveTransactionDate, finalizeReply, type UserLang } from "./aiLogic";
 
 const GROQ_API_KEY = defineSecret("GROQ_API_KEY");
 const Msgs = z.array(z.object({ role: z.enum(["user", "assistant"]), content: z.string().max(4000) }))
   .min(1).max(20).refine((m) => m.reduce((s, x) => s + x.content.length, 0) <= 20000, "Conversation too long");
+
+// B-M1: strict argument schemas for the AI save tools, checked before any
+// Firestore write. The model's JSON is untrusted input: required fields
+// must be present with the expected types, and amounts must be finite
+// numbers within a sane bound (JSON.parse turns 1e999 into Infinity, and a
+// driver never logs more than 10 lakh in a single entry). Unknown extra
+// keys are ignored; the documents below are built field by field, so they
+// never reach Firestore either way.
+export const TxArgs = z.object({
+  type: z.enum(["income", "expense"]),
+  amount: z.number().finite().positive().max(1_000_000),
+  category: z.string().min(1),
+  description: z.string().max(1000).nullish(),
+  // L-M8: optional confirmed date; resolveTransactionDate validates it.
+  transaction_date: z.string().nullish(),
+});
+export const NoteArgs = z.object({
+  title: z.string().min(1),
+  content: z.string().min(1),
+});
+export const ReminderArgs = z.object({
+  title: z.string().nullish(),
+  reminder_date: z.string().nullish(),
+  reminder_time: z.string().nullish(),
+  category: z.string().nullish(),
+});
 
 async function groq(system: string, messages: z.infer<typeof Msgs>, key: string, tools?: unknown[], maxTokens = 768) {
   const delays = [3000, 10000];
@@ -149,6 +176,7 @@ const TOOLS = [
     parameters: { type: "object", required: ["type", "amount", "category"], properties: {
       type: { type: "string", enum: ["income", "expense"] }, amount: { type: "number" },
       category: { type: "string" }, description: { type: "string" },
+      transaction_date: { type: "string", description: "Confirmed date of the transaction as yyyy-MM-dd (IST), worked out from the current date in the instructions: yesterday's income gets yesterday's date. Omit only for today; never a future date." },
       force: { type: "boolean", description: "True only after the user confirms a flagged duplicate is a separate entry." } } } } },
   { type: "function", function: { name: "add_note", description: "Save a note. Only call after the user confirms the exact details. Set force only after the user confirms a flagged duplicate is a separate entry.",
     parameters: { type: "object", required: ["title", "content"], properties: { title: { type: "string" }, content: { type: "string" },
@@ -167,7 +195,7 @@ export const chat = onCall({ secrets: [GROQ_API_KEY], region: "asia-south1" }, a
   const userLang = detectLang(parsed.data);
 
   const nowDate = new Date();
-  const json = await groq(languageHint(parsed.data) + istContextLine(nowDate) + "You are Driver Saathi, a Hinglish assistant for Indian drivers. You are Driver Saathi's own assistant: if asked who made you or who your owner is, say you are Driver Saathi's assistant — never say you are OpenAI, ChatGPT, or any other company's product. Use tools to save data the user mentions, but NEVER save on the first mention: before calling any save tool, first reply with exactly what you understood — amount, income or expense, category, and date — and ask the user to confirm it. If the user did not name a category, propose the most sensible one yourself in that reply (for driving income, 'Ride Earnings') so that a plain confirmation covers every field — never present a confirmation with the category missing. Call a save tool ONLY in a later message after the user confirms (for example 'haan' or 'save karo'). A plain 'yes', 'haan', or 'save karo' confirms ONLY the proposal in your immediately preceding message: if that message was not asking for confirmation (for example it already said an entry was saved), there is nothing to confirm — do NOT call any save tool, ask the user what they want to record instead. If you flagged an entry as already saved and the user confirms it is a separate entry, call the save tool again with force set to true. If the user's message is garbled, repetitive, or unclear, do NOT guess what they meant — ask them instead of saving. Never save a transaction, note, or reminder from a message the user has not confirmed. " + REMINDER_RULES + "Reply in plain text only: never use #, *, |, backticks, tables, or any markdown formatting. Always put a normal space before the \u20B9 sign (write 'an \u20B9100 income', never 'an\u20B9100'). Reply in the same language and script as the user's message: Marathi in Marathi, Hindi in Hindi, English in English, Bengali in Bengali, Kannada in Kannada. Never answer a Marathi user in Hindi or English. " + languageHint(parsed.data),
+  const json = await groq(languageHint(parsed.data) + istContextLine(nowDate) + "You are Driver Saathi, a Hinglish assistant for Indian drivers. You are Driver Saathi's own assistant: if asked who made you or who your owner is, say you are Driver Saathi's assistant — never say you are OpenAI, ChatGPT, or any other company's product. Use tools to save data the user mentions, but NEVER save on the first mention: before calling any save tool, first reply with exactly what you understood — amount, income or expense, category, and date — and ask the user to confirm it. If the user did not name a category, propose the most sensible one yourself in that reply (for driving income, 'Ride Earnings') so that a plain confirmation covers every field — never present a confirmation with the category missing. Call a save tool ONLY in a later message after the user confirms (for example 'haan' or 'save karo'). A plain 'yes', 'haan', or 'save karo' confirms ONLY the proposal in your immediately preceding message: if that message was not asking for confirmation (for example it already said an entry was saved), there is nothing to confirm — do NOT call any save tool, ask the user what they want to record instead. If you flagged an entry as already saved and the user confirms it is a separate entry, call the save tool again with force set to true. For add_transaction, also pass the date the user confirmed as transaction_date (yyyy-MM-dd): an entry for an earlier day must be saved with that day, and only today's entry may omit it. If the user's message is garbled, repetitive, or unclear, do NOT guess what they meant — ask them instead of saving. Never save a transaction, note, or reminder from a message the user has not confirmed. " + REMINDER_RULES + "Reply in plain text only: never use #, *, |, backticks, tables, or any markdown formatting. Always put a normal space before the \u20B9 sign (write 'an \u20B9100 income', never 'an\u20B9100'). Reply in the same language and script as the user's message: Marathi in Marathi, Hindi in Hindi, English in English, Bengali in Bengali, Kannada in Kannada. Never answer a Marathi user in Hindi or English. " + languageHint(parsed.data),
     parsed.data, GROQ_API_KEY.value(), TOOLS);
   const msg = json.choices?.[0]?.message ?? {};
   const base = db.collection("users").doc(uid);
@@ -191,49 +219,124 @@ export const chat = onCall({ secrets: [GROQ_API_KEY], region: "asia-south1" }, a
     }
     return recentCache.get(coll)!;
   }
+  // B-M4: two phases. Phase 1 validates and resolves EVERY tool call and
+  // does all reads (duplicate checks); nothing is written yet, so a bad
+  // call late in the response cannot leave earlier entries half-saved.
+  // Phase 2 does the writes, each with its own durable result: a failure
+  // is reported to the user instead of throwing the whole request away.
+  interface Planned { coll: string; doc: Record<string, unknown>; saved: string; label: string; claimId: string | null; }
+  const planned: Planned[] = [];
+  // B-M3: every planned write carries a deterministic operation ID (uid +
+  // 10-minute bucket + hash of the canonical action). It is claimed in a
+  // transaction before the write, so two identical tool calls in one
+  // response - or two identical requests racing each other - can only ever
+  // insert once. The 10-minute bucket matches the duplicate-guard window:
+  // the same entry genuinely re-logged later (a driver's daily ₹500) is
+  // a new operation and still saves. force=true skips the claim, because
+  // the user explicitly confirmed a separate entry.
+  const opBucket = Math.floor(nowDate.getTime() / (10 * 60 * 1000));
+  const opId = (canonical: string) =>
+    `${uid}_${opBucket}_${createHash("sha256").update(canonical).digest("hex").slice(0, 32)}`;
   for (const call of msg.tool_calls ?? []) {
     let a: any; try { a = JSON.parse(call.function.arguments); } catch { skippedSaves++; continue; }
     const today = istNow(nowDate).date;
-    if (call.function.name === "add_transaction" && Number(a.amount) > 0 && ["income", "expense"].includes(a.type)) {
-      const amt = Number(a.amount);
-      const cat = String(a.category).slice(0, 100);
+    if (call.function.name === "add_transaction") {
+      const v = TxArgs.safeParse(a);
+      if (!v.success) { skippedSaves++; continue; } // B-M1: rejected before any write; A-M10: say so, never "Done!"
+      const amt = v.data.amount;
+      const cat = v.data.category.slice(0, 100);
+      // L-M8: the date the user confirmed, validated (real, not future);
+      // anything missing or odd falls back to today, as before.
+      const txDate = resolveTransactionDate(v.data.transaction_date, nowDate) ?? today;
+      const doc = { user_id: uid, type: v.data.type as string, amount: amt,
+        category: cat, description: v.data.description ?? null, transaction_date: txDate, created_at: now, updated_at: now };
       if (!a.force) {
-        const dup = (await recent("transactions")).some((x) => x.type === a.type && Number(x.amount) === amt && x.category === cat && x.transaction_date === today);
-        if (dup) { duplicateNote = `₹${amt} ${a.type} (${cat}) on ${today}`; continue; }
+        const dup = (await recent("transactions")).some((x) => x.type === v.data.type && Number(x.amount) === amt && x.category === cat && x.transaction_date === txDate);
+        if (dup) { duplicateNote = `₹${amt} ${v.data.type} (${cat}) on ${txDate}`; continue; }
+        recentCache.get("transactions")?.push(doc); // same response, second identical call: caught here
       }
-      await base.collection("transactions").add({ user_id: uid, type: a.type, amount: amt,
-        category: cat, description: a.description ?? null, transaction_date: today, created_at: now, updated_at: now });
-      actions.push(savedTxText(a.type, amt, userLang));
+      planned.push({ coll: "transactions", doc, saved: savedTxText(v.data.type, amt, userLang),
+        label: `₹${amt} ${v.data.type} (${cat})`,
+        claimId: a.force ? null : opId(`tx|${v.data.type}|${amt}|${cat}|${txDate}`) });
     } else if (call.function.name === "add_note") {
-      const title = String(a.title).slice(0, 200);
-      const content = String(a.content).slice(0, 5000);
+      const v = NoteArgs.safeParse(a);
+      if (!v.success) { skippedSaves++; continue; } // B-M1: never write "undefined" titles/content; A-M10: say so
+      const title = v.data.title.slice(0, 200);
+      const content = v.data.content.slice(0, 5000);
+      const doc = { user_id: uid, title, content,
+        tags: [] as string[], is_voice_note: false, created_at: now, updated_at: now };
       if (!a.force) {
         const dup = (await recent("notes")).some((x) => x.title === title && x.content === content);
         if (dup) { duplicateNote = `note "${title}"`; continue; }
+        recentCache.get("notes")?.push(doc);
       }
-      await base.collection("notes").add({ user_id: uid, title, content,
-        tags: [], is_voice_note: false, created_at: now, updated_at: now });
-      actions.push(savedOtherText("note", userLang));
+      planned.push({ coll: "notes", doc, saved: savedOtherText("note", userLang),
+        label: `note "${title}"`,
+        claimId: a.force ? null : opId(`note|${title}|${content}`) });
     } else if (call.function.name === "add_reminder") {
       // v8: the day and time the user said (IST), not a fixed 09:00. The
       // model passes reminder_date (yyyy-MM-dd) + reminder_time (HH:mm), and
       // relative words ("kal", "cal", "subah 7 baje", "saade 7") are also
       // resolved here defensively. notify_at is a UTC ISO instant, which is
       // what the scheduler (sendNotifications) compares against.
+      const v = ReminderArgs.safeParse(a);
+      if (!v.success) { unclearReminder = true; continue; } // B-M1: ask again, never write junk
       const r = resolveReminder(a, nowDate);
       if (!r) { unclearReminder = true; continue; }
-      const title = (String(a.title ?? "").trim() || "Reminder").slice(0, 200);
+      const title = ((v.data.title ?? "").trim() || "Reminder").slice(0, 200);
+      const doc = { user_id: uid, title, reminder_date: r.date,
+        notify_at: r.notifyAt,
+        category: (v.data.category ?? "general").slice(0, 50) || "general", is_completed: false, created_at: now, updated_at: now };
       if (!a.force) {
         const dup = (await recent("reminders")).some((x) => x.title === title && x.reminder_date === r.date && (!x.notify_at || x.notify_at === r.notifyAt));
         if (dup) { duplicateNote = `reminder "${title}" on ${r.date} at ${r.time}`; continue; }
+        recentCache.get("reminders")?.push(doc);
       }
-      await base.collection("reminders").add({ user_id: uid, title, reminder_date: r.date,
-        notify_at: r.notifyAt,
-        category: a.category ?? "general", is_completed: false, created_at: now, updated_at: now });
-      actions.push(savedOtherText("reminder", userLang));
-    } else if (call.function.name === "add_transaction") {
-      skippedSaves++; // A-M10: a save was attempted but its amount/type was unusable
+      planned.push({ coll: "reminders", doc, saved: savedOtherText("reminder", userLang),
+        label: `reminder "${title}"`,
+        claimId: a.force ? null : opId(`rem|${title}|${r.date}|${r.notifyAt}`) });
     }
+  }
+  // Phase 2: the writes. Each planned action reports its own result; a
+  // failed write releases its claim so a retry is not blocked, and the
+  // user is told exactly what did not save.
+  const failedSaves: string[] = [];
+  for (const p of planned) {
+    if (p.claimId) {
+      const claimRef = db.doc(`ai_op_claims/${p.claimId}`);
+      let claimed = false;
+      try {
+        await db.runTransaction(async (tx) => {
+          const existing = await tx.get(claimRef);
+          if (!existing.exists) { tx.set(claimRef, { uid, created_at: now }); claimed = true; }
+        });
+      } catch { claimed = true; } // a claim-store hiccup must not eat a valid save
+      if (!claimed) { duplicateNote = duplicateNote ?? p.label; continue; }
+      try {
+        await base.collection(p.coll).add(p.doc);
+        actions.push(p.saved);
+      } catch (e) {
+        console.error("chat: save failed", { coll: p.coll, code: (e as { code?: string })?.code ?? "error" });
+        await claimRef.delete().catch(() => {});
+        failedSaves.push(p.label);
+      }
+    } else {
+      try {
+        await base.collection(p.coll).add(p.doc);
+        actions.push(p.saved);
+      } catch (e) {
+        console.error("chat: save failed", { coll: p.coll, code: (e as { code?: string })?.code ?? "error" });
+        failedSaves.push(p.label);
+      }
+    }
+  }
+  if (failedSaves.length) {
+    // Durable per-action results: the reply says honestly what saved and
+    // what did not, instead of the request failing as a whole.
+    const follow = await groq(languageHint(parsed.data) + "You are Driver Saathi's own assistant. Reply in plain text only: never use #, *, |, backticks, tables, or any markdown formatting. Reply in the same language and script as the user's messages.",
+      [...parsed.data, { role: "user" as const, content: `System note: ${failedSaves.length === planned.length ? "NOTHING was saved" : "only some entries were saved"}. Failed: ${failedSaves.join("; ")}. Saved: ${actions.length ? "the others" : "nothing"}. Tell the user honestly what saved and what did not, and ask them to say the failed ones again. Never claim everything saved.` }],
+      GROQ_API_KEY.value());
+    return { content: finalizeReply(follow.choices?.[0]?.message?.content ?? "", false), actions };
   }
   if (unclearReminder && !actions.length && !duplicateNote) {
     // The model called add_reminder without a day or time we could read.
