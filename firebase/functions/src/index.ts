@@ -6,7 +6,7 @@ import { getMessaging } from "firebase-admin/messaging";
 import { announcementMatchesAudience, extractFcmToken, chunkTokens } from "./announcements";
 import { defineSecret } from "firebase-functions/params";
 import webpush from "web-push";
-import { db, auth, requireUser, requireAdmin, deleteUserData, assertNoLiveMechanicAssignment } from "./shared";
+import { db, auth, requireUser, requireRecentLogin, requireAdmin, deleteUserData, assertNoLiveMechanicAssignment } from "./shared";
 import { notifyQueryBounds, isDueNow } from "./notifyTime";
 import { toNotifLang, reminderTitle, dueDetail, type NotifLang } from "./notifLang";
 
@@ -51,6 +51,7 @@ export const adminListUsers = onCall({ region: REGION }, async (req) => {
 export const deleteAccount = onCall({ region: REGION, secrets: [RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET] }, async (req) => {
   const uid = requireUser(req);
   if (req.data?.confirm !== "DELETE") throw new HttpsError("invalid-argument", "Confirmation required");
+  requireRecentLogin(req);
   await assertNoLiveMechanicAssignment(uid);
   await cancelSubscriptionForUser(uid);
   await deleteUserData(uid);

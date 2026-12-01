@@ -182,7 +182,10 @@ export default function SettingsPage() {
       await signOut();
       navigate("/auth");
     } catch (err: any) {
-      toast.error(friendlyErrorMessage(err, "Failed to delete account"));
+      const needsLogin = /recent login required/i.test(String(err?.message ?? ""));
+      toast.error(needsLogin
+        ? "For safety, log out and log in again, then delete your account."
+        : friendlyErrorMessage(err, "Failed to delete account"));
     } finally {
       setDeleting(false);
       setDeleteOpen(false);
