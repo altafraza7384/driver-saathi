@@ -42,7 +42,8 @@ export const razorpayWebhook = onRequest({ region: REGION, secrets: [RAZORPAY_WE
   const paySubId = body.payload?.payment?.entity?.subscription_id;
   const razorpaySubId = typeof subId === "string" ? subId : typeof paySubId === "string" ? paySubId : null;
   const handled = ["subscription.activated", "subscription.charged", "subscription.cancelled",
-    "subscription.completed", "subscription.halted", "subscription.pending"].includes(eventName);
+    "subscription.completed", "subscription.halted", "subscription.pending",
+    "subscription.authorized"].includes(eventName);
   try {
     const duplicate = await db.runTransaction(async (tx) => {
       const eventRef = db.doc(`webhook_events/${eventId}`);
@@ -83,6 +84,14 @@ export const razorpayWebhook = onRequest({ region: REGION, secrets: [RAZORPAY_WE
             const entityStatus = body.payload?.subscription?.entity?.status;
             if (typeof entityStatus === "string" && entityStatus) next = entityStatus;
           } else if (eventName === "subscription.pending") next = "pending";
+          // Audit BI-M3: mandate approved. Record the provider status
+          // ("authenticated") immediately so status reads see the approval
+          // without waiting for the first charge. Access is NOT granted
+          // here: that still happens on activation/first charge below.
+          else if (eventName === "subscription.authorized") {
+            const entityStatus = body.payload?.subscription?.entity?.status;
+            next = typeof entityStatus === "string" && entityStatus ? entityStatus : "authenticated";
+          }
           else next = eventName === "subscription.completed" ? "completed" : eventName === "subscription.halted" ? "halted" : "cancelled";
           if (next) {
             if (previous === "cancelling" && !["cancelled", "completed", "expired"].includes(next)) next = "cancelling";
@@ -91,7 +100,7 @@ export const razorpayWebhook = onRequest({ region: REGION, secrets: [RAZORPAY_WE
             if (user.exists && active && body.payload?.subscription?.entity?.status === "active"
               && typeof adminPlanId === "string" && adminPlanId && plan?.exists && plan.get("deleting") !== true) {
               tx.update(userRef, { subscription_plan_id: adminPlanId });
-            } else if (user.exists && !active && eventName !== "subscription.pending"
+            } else if (user.exists && !active && eventName !== "subscription.pending" && eventName !== "subscription.authorized"
               && user.get("subscription_plan_id") === adminPlanId) {
               tx.update(userRef, { subscription_plan_id: null });
             }

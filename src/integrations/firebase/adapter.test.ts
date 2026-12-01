@@ -22,13 +22,15 @@ const fake = vi.hoisted(() => {
   const store = new Map<string, Entry>();
   let transactionRuns = 0;
 
-  const docRef = (...args: unknown[]) => ({
-    // doc(db, "users", uid, "debts", id) — first arg is the db, drop it.
-    path: args
-      .slice(1)
-      .map((a) => String(a))
-      .join("/"),
-  });
+  const pathOf = (a: unknown) => (a && typeof a === "object" && "path" in (a as object) ? (a as { path: string }).path : String(a));
+  const docRef = (...args: unknown[]) => {
+    // doc(db, "users", uid, "debts", id) drops the db handle; doc(collRef, id)
+    // keeps the collection path. The db handle has no .path.
+    const segs = args.map(pathOf);
+    const first = args[0];
+    const parts = first && typeof first === "object" && "path" in (first as object) ? segs : segs.slice(1);
+    return { path: parts.join("/") };
+  };
 
   const snapshot = (path: string) => {
     const entry = store.get(path);
@@ -93,6 +95,7 @@ const fake = vi.hoisted(() => {
     throw new Error("fake firestore: function not implemented");
   };
 
+  let autoId = 0;
   return {
     store,
     get transactionRuns() {
@@ -101,6 +104,19 @@ const fake = vi.hoisted(() => {
     reset() {
       store.clear();
       transactionRuns = 0;
+      autoId = 0;
+    },
+    collectionRef: docRef,
+    setDoc: async (ref: { path: string }, data: Record<string, unknown>, opts?: { merge?: boolean }) => {
+      const prev = store.get(ref.path);
+      const merged = opts?.merge && prev ? { ...prev.data, ...data } : { ...data };
+      store.set(ref.path, { data: merged, version: (prev?.version ?? -1) + 1 });
+    },
+    addDoc: async (coll: { path: string }, data: Record<string, unknown>) => {
+      autoId++;
+      const path = `${coll.path}/auto_${autoId}`;
+      store.set(path, { data: { ...data }, version: 0 });
+      return { path, id: `auto_${autoId}` };
     },
     docRef,
     snapshot,
@@ -110,20 +126,21 @@ const fake = vi.hoisted(() => {
 });
 
 vi.mock("@/integrations/firebase/client", () => ({
-  firebaseAuth: {},
+  firebaseAuth: { currentUser: null as null | { uid: string } },
   firebaseDb: {},
   firebaseStorage: {},
   firebaseFunctions: {},
+  isLogoutWriteGateClosed: () => false,
 }));
 
 vi.mock("firebase/firestore", () => ({
-  collection: vi.fn(() => fake.notImplemented()),
+  collection: (...args: unknown[]) => fake.collectionRef(...args),
   doc: (...args: unknown[]) => fake.docRef(...args),
   getDoc: async (ref: { path: string }) => fake.snapshot(ref.path),
   getDocs: vi.fn(async () => fake.notImplemented()),
-  setDoc: vi.fn(async () => fake.notImplemented()),
+  setDoc: (ref: never, data: never, opts: never) => fake.setDoc(ref, data, opts),
   updateDoc: vi.fn(async () => fake.notImplemented()),
-  addDoc: vi.fn(async () => fake.notImplemented()),
+  addDoc: (coll: never, data: never) => fake.addDoc(coll, data),
   deleteDoc: vi.fn(async () => fake.notImplemented()),
   runTransaction: (db: unknown, fn: (tx: never) => Promise<unknown>) =>
     fake.runTransaction(db, fn as never),
@@ -152,9 +169,11 @@ vi.mock("firebase/storage", () => ({ ref: vi.fn(), uploadBytes: vi.fn(), getDown
 vi.mock("firebase/functions", () => ({ httpsCallable: vi.fn() }));
 
 import {
+  firebaseBackend,
   getDebtPaymentByAttempt,
   recordDebtPaymentInTransaction,
 } from "@/integrations/firebase/adapter";
+import { firebaseAuth } from "@/integrations/firebase/client";
 
 const USER_ID = "u1";
 const DEBT_ID = "d1";
@@ -330,6 +349,27 @@ describe("getDebtPaymentByAttempt (real read, faithful fake Firestore)", () => {
     expect(
       await getDebtPaymentByAttempt({ userId: USER_ID, debtId: DEBT_ID, attemptKey: "other" }),
     ).toBeNull();
+  });
+});
+
+describe("budget insert dedupe (audit L-M4)", () => {
+  beforeEach(() => {
+    (firebaseAuth as { currentUser: { uid: string } | null }).currentUser = { uid: USER_ID };
+  });
+  it("two inserts for the same month+category create ONE budget doc; the limit updates", async () => {
+    await firebaseBackend.from("budgets").insert({ user_id: USER_ID, category: "Fuel", monthly_limit: 5000, month: "2026-12" } as never);
+    await firebaseBackend.from("budgets").insert({ user_id: USER_ID, category: "Fuel", monthly_limit: 6000, month: "2026-12" } as never);
+    const docs = [...fake.store.entries()].filter(([path]) => path.startsWith(`users/${USER_ID}/budgets/`));
+    expect(docs).toHaveLength(1);
+    expect(docs[0][0]).toBe(`users/${USER_ID}/budgets/budget_2026-12_fuel`);
+    expect(docs[0][1].data.monthly_limit).toBe(6000);
+  });
+  it("different months or categories keep separate docs", async () => {
+    await firebaseBackend.from("budgets").insert({ user_id: USER_ID, category: "Fuel", monthly_limit: 5000, month: "2026-12" } as never);
+    await firebaseBackend.from("budgets").insert({ user_id: USER_ID, category: "Food", monthly_limit: 3000, month: "2026-12" } as never);
+    await firebaseBackend.from("budgets").insert({ user_id: USER_ID, category: "Fuel", monthly_limit: 5000, month: "2027-01" } as never);
+    const docs = [...fake.store.entries()].filter(([path]) => path.startsWith(`users/${USER_ID}/budgets/`));
+    expect(docs).toHaveLength(3);
   });
 });
 

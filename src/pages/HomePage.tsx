@@ -82,7 +82,11 @@ export default function HomePage() {
   const { data: profile, isLoading: profileLoading, isError: profileError, refetch: refetchProfile } = useQuery({
     queryKey: ["profile"],
     queryFn: async () => {
-      const { data } = await db.from("profiles").select("*").eq("user_id", user!.id).single();
+      const { data, error } = await db.from("profiles").select("*").eq("user_id", user!.id).single();
+      // PGRST116 = no (or ambiguous) profile row: a legitimate "no profile
+      // yet" for a new account, not a failed read. Any other error is a
+      // real failure and must reach the error banner (audit F-M2).
+      if (error && (error as { code?: string }).code !== "PGRST116") throw error;
       return data;
     },
     enabled: !!user,

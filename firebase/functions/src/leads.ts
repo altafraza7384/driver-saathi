@@ -65,6 +65,17 @@ export const dedupeInsuranceLead = onDocumentCreated(
       await snap.ref.delete();
       return;
     }
+    // Audit B-M7 (deterministic winner): two identical leads submitted at
+    // the same time used to EACH see the other as a duplicate and BOTH
+    // delete themselves. A matching lead that is clearly older (created
+    // more than TWIN_MS before me) makes me the copy, exactly as before.
+    // For a same-age twin - the concurrent case, both triggers deciding
+    // at once - the SMALLER document id wins. Both triggers run the same
+    // comparison over the same documents and agree, so exactly one of a
+    // concurrent pair survives. A lead with no readable created_at keeps
+    // the old conservative behaviour: any matching duplicate removes it.
+    const TWIN_MS = 60_000;
+    const myCreatedAt = new Date(String(lead.created_at ?? "")).getTime();
     const dup = prior.docs.some((d) => {
       if (d.id === snap.id) return false;
       const o = d.data() as Record<string, unknown>;
@@ -73,8 +84,12 @@ export const dedupeInsuranceLead = onDocumentCreated(
       if (!o.created_at || new Date(String(o.created_at)).getTime() < cutoff) return false;
       const oldVehicle =
         typeof o.vehicle_number === "string" ? o.vehicle_number.trim().toUpperCase() : "";
-      if (!oldVehicle && !vehicle) return true;
-      return oldVehicle === vehicle;
+      if (!(!oldVehicle && !vehicle) && oldVehicle !== vehicle) return false;
+      if (!Number.isFinite(myCreatedAt)) return true;
+      const otherAt = new Date(String(o.created_at)).getTime();
+      if (otherAt < myCreatedAt - TWIN_MS) return true;
+      if (Math.abs(otherAt - myCreatedAt) <= TWIN_MS) return d.id < snap.id;
+      return false;
     });
     if (dup) { await snap.ref.delete(); return; }
     // Trusted creation time: overwrite any client-supplied created_at with the

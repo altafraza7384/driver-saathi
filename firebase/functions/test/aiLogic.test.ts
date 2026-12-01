@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
-  classifyText, detectLang, resolveReminderDate, parseReminderTime, resolveReminder, notifyAtUtc,
+  classifyText, detectLang, resolveReminderDate, parseReminderTime, resolveReminder, resolveTransactionDate, notifyAtUtc,
   istContextLine, stripMarkdown, finalizeReply, LANG_HINT, type ChatMsg,
 } from "../src/aiLogic";
 
@@ -81,6 +81,28 @@ describe("reminder day", () => {
     expect(resolveReminderDate("somvar", NOW)).toBe("2026-11-02");
     expect(resolveReminderDate("2026-02-30", NOW)).toBeNull();
     expect(resolveReminderDate("subah", NOW)).toBeNull();
+  });
+});
+
+describe("transaction day", () => {
+  it("confirmed explicit dates are honoured", () => {
+    expect(resolveTransactionDate("2026-10-31", NOW)).toBe("2026-10-31");
+    expect(resolveTransactionDate("2026-11-01", NOW)).toBe("2026-11-01");
+    expect(resolveTransactionDate("31-10-2026", NOW)).toBe("2026-10-31");
+    expect(resolveTransactionDate("31/10/2026", NOW)).toBe("2026-10-31");
+    expect(resolveTransactionDate("31 Oct", NOW)).toBe("2026-10-31");
+    expect(resolveTransactionDate("oct 31", NOW)).toBe("2026-10-31");
+    expect(resolveTransactionDate("30 dec", NOW)).toBe("2025-12-30"); // most recent past 30 Dec
+  });
+  it("future or nonsense falls back to today (null)", () => {
+    expect(resolveTransactionDate("2026-11-02", NOW)).toBeNull(); // tomorrow
+    expect(resolveTransactionDate("2026-02-30", NOW)).toBeNull(); // not a real day
+    expect(resolveTransactionDate("1999-12-31", NOW)).toBeNull(); // outside the sensible range
+    expect(resolveTransactionDate("", NOW)).toBeNull();
+    expect(resolveTransactionDate(undefined, NOW)).toBeNull();
+    // ambiguous for transactions ("kal ki kamai" = yesterday), so the model
+    // must work out the date itself; relative words are not resolved here.
+    expect(resolveTransactionDate("kal", NOW)).toBeNull();
   });
 });
 

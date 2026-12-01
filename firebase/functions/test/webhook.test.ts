@@ -104,3 +104,25 @@ describe("razorpayWebhook ordering (audit P1-5)", () => {
     expect(ignored.length).toBe(1);
   });
 });
+
+describe("razorpayWebhook subscription.authorized (audit BI-M3)", () => {
+  it("records mandate approval immediately without granting or clearing access", async () => {
+    const r = await send("subscription.authorized", 100, "authenticated");
+    expect(r.code).toBe(200);
+    expect(sub().status).toBe("authenticated");
+    expect(access()).toBeNull(); // access still waits for activation/first charge
+  });
+  it("authorized does not clear an existing plan (plan change in flight)", async () => {
+    store.set(`users/${UID}`, { subscription_plan_id: "planA" });
+    const r = await send("subscription.authorized", 100, "authenticated");
+    expect(r.code).toBe(200);
+    expect(sub().status).toBe("authenticated");
+    expect(access()).toBe("planA");
+  });
+  it("a later activation after authorization grants access", async () => {
+    await send("subscription.authorized", 100, "authenticated");
+    await send("subscription.activated", 200, "active");
+    expect(sub().status).toBe("active");
+    expect(access()).toBe("planA");
+  });
+});
