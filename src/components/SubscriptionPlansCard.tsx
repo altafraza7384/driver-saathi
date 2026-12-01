@@ -1,4 +1,5 @@
 import { localToday } from "@/lib/budgets";
+import { mandateOutcome } from "@/lib/subscriptionCheckout";
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { db } from "@/lib/backend";
@@ -69,7 +70,7 @@ export function SubscriptionPlansCard() {
   const [selected, setSelected] = useState<Plan | null>(null);
   const countdown = useCountdownToMidnight();
   const [paying, setPaying] = useState(false);
-  const [payMsg, setPayMsg] = useState<"success" | "error" | null>(null);
+  const [payMsg, setPayMsg] = useState<"success" | "error" | "pending" | null>(null);
   // Real first-debit date of the checkout the server returned (audit P1-6).
   const [firstDebit, setFirstDebit] = useState<string | null>(null);
   const [cancelOpen, setCancelOpen] = useState(false);
@@ -140,11 +141,28 @@ export function SubscriptionPlansCard() {
         });
         rz.open();
       });
-      const confirm = httpsCallable(firebaseFunctions, "confirmRazorpaySubscription");
-      const cres = await confirm({ subscriptionId: data.subscriptionId, paymentId: checkoutResp?.razorpay_payment_id, signature: checkoutResp?.razorpay_signature });
-      const cdata = cres.data as { verified: boolean };
-      if (!cdata.verified) throw new Error("not-verified");
-      setPayMsg("success");
+      // Audit A-M9: Checkout has returned, so the mandate may already be
+      // approved and the ₹1 verification paid. A confirmation or network
+      // failure from here is "verification pending" - reconcile the status
+      // (the status read now checks Razorpay server-side, audit BI-M3) and
+      // never tell the user the payment failed.
+      let verified = false;
+      try {
+        const confirm = httpsCallable(firebaseFunctions, "confirmRazorpaySubscription");
+        const cres = await confirm({ subscriptionId: data.subscriptionId, paymentId: checkoutResp?.razorpay_payment_id, signature: checkoutResp?.razorpay_signature });
+        const cdata = cres.data as { verified: boolean };
+        verified = cdata.verified === true;
+      } catch {
+        verified = false;
+      }
+      const outcome = mandateOutcome(verified);
+      if (outcome === "pending") {
+        try {
+          const statusFn = httpsCallable(firebaseFunctions, "getSubscriptionStatus");
+          await statusFn({});
+        } catch { /* best effort: the status query below still refetches */ }
+      }
+      setPayMsg(outcome);
       queryClient.invalidateQueries({ queryKey: ["plans_sub_status"] });
     } catch {
       setPayMsg("error");
@@ -414,6 +432,9 @@ export function SubscriptionPlansCard() {
                     )}
                     {payMsg === "error" && (
                       <p className="text-sm font-semibold text-red-600">{t("plans.payFailed")}</p>
+                    )}
+                    {payMsg === "pending" && (
+                      <p className="text-sm font-semibold text-amber-600">{t("plans.payPending")}</p>
                     )}
                   </div>
                 </div>
