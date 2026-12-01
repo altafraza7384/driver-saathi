@@ -2,12 +2,15 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   clearPendingPaymentAttempt,
   debtPaymentId,
+  debtRemainingPaise,
   debtTotalRepayable,
+  debtTotalRepayablePaise,
   loadPendingPaymentAttempts,
   newPaymentAttemptKey,
   paymentAttemptStorageKey,
   planDebtPayment,
   savePendingPaymentAttempt,
+  toPaise,
 } from "./debts";
 
 describe("debtPaymentId / newPaymentAttemptKey", () => {
@@ -62,6 +65,42 @@ describe("planDebtPayment", () => {
       newTotalPaid: 100,
       isFullyPaid: false,
     });
+  });
+});
+
+describe("integer-paise money math (audit L-M1)", () => {
+  it("accepts the exact final payment: ₹1,000 − ₹900.10 leaves exactly ₹99.90", () => {
+    // Float rupees say 1000 - 900.10 = 99.89999999999998, so a ₹99.90
+    // payment compared "more than the remaining amount" and was
+    // rejected. Paise math leaves exactly 9990 paise.
+    const debt = { principal: 1000, total_paid: 900.1 };
+    expect(debtRemainingPaise(debt)).toBe(9990);
+    expect(toPaise(99.9) > debtRemainingPaise(debt)).toBe(false);
+    const plan = planDebtPayment(debt, 99.9);
+    expect(plan.newTotalPaid).toBe(1000);
+    expect(plan.isFullyPaid).toBe(true);
+  });
+
+  it("still rejects a payment one paise over the remaining balance", () => {
+    const debt = { principal: 1000, total_paid: 900.1 };
+    expect(toPaise(99.91) > debtRemainingPaise(debt)).toBe(true);
+  });
+
+  it("a one-paise-early final payment stays incomplete, the exact one completes", () => {
+    expect(planDebtPayment({ principal: 1000, total_paid: 999.99 }, 0.01).isFullyPaid).toBe(true);
+    expect(planDebtPayment({ principal: 1000, total_paid: 999.98 }, 0.01).isFullyPaid).toBe(false);
+  });
+
+  it("rounds EMI x tenure to whole paise before comparing", () => {
+    const loan = { principal: 1000, interest_rate: 12, tenure_months: 12, emi_amount: 88.85, total_paid: 977.35 };
+    // 88.85 x 12 = 1066.20; the last 88.85 completes it exactly.
+    expect(debtTotalRepayablePaise(loan)).toBe(106620);
+    expect(debtRemainingPaise(loan)).toBe(8885);
+    expect(planDebtPayment(loan, 88.85).isFullyPaid).toBe(true);
+  });
+
+  it("never reports a negative remaining balance", () => {
+    expect(debtRemainingPaise({ principal: 100, total_paid: 150 })).toBe(0);
   });
 });
 

@@ -17,10 +17,12 @@ import { useToast } from "@/hooks/use-toast";
 import { localToday } from "@/lib/budgets";
 import {
   clearPendingPaymentAttempt,
+  debtRemainingPaise,
   debtTotalRepayable,
   loadPendingPaymentAttempts,
   newPaymentAttemptKey,
   savePendingPaymentAttempt,
+  toPaise,
 } from "@/lib/debts";
 import {
   getDebtPaymentByAttempt,
@@ -287,9 +289,12 @@ export default function DebtsPage() {
       return;
     }
     // Block overpayment: paying more than the remaining balance used to
-    // store a negative "Remaining" (audit 2026-10-24).
-    const remaining = debtTotalRepayable(debt) - toAmount(debt.total_paid);
-    if (amount > remaining) {
+    // store a negative "Remaining" (audit 2026-10-24). Compare in
+    // integer paise, never floating rupees (audit L-M1): 1000 - 900.10
+    // in floats is 99.89999999999998, which rejected the exact ₹99.90
+    // final payment.
+    const remaining = debtRemainingPaise(debt) / 100;
+    if (toPaise(amount) > debtRemainingPaise(debt)) {
       toast({ title: "Error", description: `Payment is more than the remaining amount (${formatINR(remaining)}).`, variant: "destructive" });
       setPayError(`Payment is more than the remaining amount (${formatINR(remaining)}).`);
       return;
@@ -541,7 +546,9 @@ export default function DebtsPage() {
             // total_paid/principal entirely — coerce so nothing renders NaN.
             const principalAmt = debtTotalRepayable(debt);
             const paidAmt = toAmount(debt.total_paid);
-            const remaining = principalAmt - paidAmt;
+            // Paise math so the shown "Remaining" matches what the pay
+            // check allows (audit L-M1).
+            const remaining = debtRemainingPaise(debt) / 100;
             const progress = principalAmt > 0 ? clampPercent((paidAmt / principalAmt) * 100) : 0;
             return (
               <motion.div key={debt.id} initial={{ opacity: 0, y: 5 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.05 }}>
