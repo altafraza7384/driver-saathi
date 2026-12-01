@@ -82,6 +82,7 @@ export default function RecurringExpenses() {
   const queryClient = useQueryClient();
   const [items, setItems] = useState<RecurringExpense[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [showAdd, setShowAdd] = useState(false);
   const [saving, setSaving] = useState(false);
   const [payingId, setPayingId] = useState<string | null>(null);
@@ -105,10 +106,18 @@ export default function RecurringExpenses() {
   }, [user]);
 
   const fetchItems = async () => {
-    const { data } = await db
+    const { data, error } = await db
       .from("recurring_expenses")
       .select("*")
       .order("due_day", { ascending: true });
+    if (error) {
+      // A failed read must not look like "no bills yet" (audit F-M2).
+      // Keep any items already on screen and show a retry state.
+      setLoadFailed(true);
+      setLoading(false);
+      return;
+    }
+    setLoadFailed(false);
     setItems((data as RecurringExpense[]) || []);
     setLoading(false);
   };
@@ -370,6 +379,18 @@ export default function RecurringExpenses() {
 
       {loading ? (
         <div className="space-y-2"><Skeleton className="h-12 w-full rounded-xl" /><Skeleton className="h-24 w-full rounded-xl" /></div>
+      ) : loadFailed && items.length === 0 ? (
+        <Card>
+          <CardContent className="p-4 text-center text-xs" role="alert">
+            <p className="font-medium">{t("home.loadError")}</p>
+            <button
+              className="mt-1 font-medium text-primary underline"
+              onClick={() => { setLoading(true); fetchItems(); }}
+            >
+              {t("common.retry")}
+            </button>
+          </CardContent>
+        </Card>
       ) : items.length === 0 ? (
         <Card>
           <CardContent className="p-4 text-center text-xs text-muted-foreground">
