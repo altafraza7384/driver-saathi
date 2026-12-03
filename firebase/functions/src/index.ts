@@ -17,6 +17,7 @@ export { razorpayWebhook } from "./webhook";
 export { dedupeInsuranceLead } from "./leads";
 export { sendSosRequestPush, sendSosCancelPush } from "./sosPush";
 export { clearPhoneVerifiedOnChange } from "./mechanicPhone";
+export { createSosRequest } from "./sosCreate";
 
 const REGION = "asia-south1";
 

@@ -143,49 +143,29 @@ export default function CarSosPage() {
       if (!gps && !areaText.trim()) throw new Error("location");
       const id = newRequestId();
       const loc = gps ? splitLocation(gps.lat, gps.lng) : null;
-      const { error: reqError } = await db.from("sos_requests").insert({
-        id,
-        driverId: user!.id,
-        category,
-        description: description.trim() || null,
-        approxLat: loc ? loc.approxLat : null,
-        approxLng: loc ? loc.approxLng : null,
-        geohash: loc ? loc.geohash : null,
-        areaText: areaText.trim() || null,
-        status: "pending",
-        mechanicId: null,
-        mechanicName: null,
-        mechanicPhone: null,
-        chargesAgreed: null,
-        rating: null,
-      });
-      if (reqError) throw reqError;
-      // Private details doc: exact location + driver phone. Only the driver
-      // and (after accept) the assigned mechanic may read it — see rules.
-      const { error: detError } = await db
-        .from("sos_request_details")
-        .insert({
+      // P0-2: the server checks the limits (1 active SOS, 5 per day) and
+      // writes the request and its private details in one step, so there
+      // is no half-created request to roll back any more.
+      const { error: reqError } = await db.functions.invoke("createSosRequest", {
+        body: {
           id,
-          requestId: id,
-          driverId: user!.id,
-          driverPhone: phone.replace(/\D/g, ""), driverName: name.trim() || null,
+          category,
+          description: description.trim() || null,
+          approxLat: loc ? loc.approxLat : null,
+          approxLng: loc ? loc.approxLng : null,
+          geohash: loc ? loc.geohash : null,
+          areaText: areaText.trim() || null,
+          driverPhone: phone.replace(/\D/g, ""),
+          driverName: name.trim() || null,
           exactLat: gps ? gps.lat : null,
           exactLng: gps ? gps.lng : null,
-          mechanicId: null,
-        });
-      if (detError) {
-        // Roll back the public request so no half-created SOS stays live.
-        // Use a status update, NOT a delete: the rules forbid deleting
-        // sos_requests (allow delete: if false), so the old delete-based
-        // rollback silently failed and left a phantom live request
-        // (backend audit 2026-10-24). A driver may update their own
-        // request to "cancelled" under the rules.
-        const { error: rollbackError } = await db
-          .from("sos_requests")
-          .update({ status: "cancelled" })
-          .eq("id", id);
-        if (rollbackError) throw new Error(friendlyErrorMessage(rollbackError));
-        throw detError;
+        },
+      });
+      if (reqError) {
+        const code = (reqError as { code?: string }).code ?? "";
+        if (code.endsWith("failed-precondition")) throw new Error(t("carSos.activeExists"));
+        if (code.endsWith("resource-exhausted")) throw new Error(t("carSos.dailyLimit"));
+        throw reqError;
       }
     },
     onSuccess: () => {

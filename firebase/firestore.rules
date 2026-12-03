@@ -293,24 +293,14 @@ service cloud.firestore {
     // live in sos_request_details, readable only by the driver and the
     // assigned mechanic. Admins may read every request for oversight.
     match /sos_requests/{requestId} {
-      allow create: if signedIn() && notBlocked() && notUnverified()
-        && request.resource.data.driverId == request.auth.uid
-        && request.resource.data.status == 'pending'
-        // The public doc must never carry phone/exact coords (audit
-        // 2026-10-24 hardening; the app never writes them here).
-        && !request.resource.data.keys().hasAny(['driverPhone', 'phone', 'exactLat', 'exactLng'])
-        // Assignment and reputation fields belong to later transitions:
-        // at creation they must be absent or null, so a driver cannot
-        // forge a mechanic assignment or a rating (audit H-M2). The app
-        // writes them explicitly as null, so null must stay allowed.
-        && request.resource.data.get('mechanicId', null) == null
-        && request.resource.data.get('mechanicName', null) == null
-        && request.resource.data.get('mechanicPhone', null) == null
-        && request.resource.data.get('rating', null) == null
-        && request.resource.data.get('cancelReason', null) == null
-        && request.resource.data.category in ['car', 'battery', 'towing', 'other', 'custom']
-        && isValidApproxLat(request.resource.data.get('approxLat', null))
-        && isValidApproxLng(request.resource.data.get('approxLng', null));
+      // P0-2: clients can no longer create SOS requests directly. The
+      // createSosRequest callable (functions/src/sosCreate.ts) enforces
+      // 1 active SOS + 5 per day and writes the request and its details
+      // in one transaction. The field checks that used to live here
+      // (no phone/coords on the public doc, no forged assignment/rating,
+      // valid category and approx coordinates) are re-done in that
+      // function's input validation.
+      allow create: if false;
       allow read: if signedIn()
         && ((notBlocked()
           && ((resource.data.driverId == request.auth.uid && notUnverified())
@@ -388,14 +378,9 @@ service cloud.firestore {
     }
 
     match /sos_request_details/{requestId} {
-      // The matching request must already exist and belong to the
-      // caller: no orphaned or forged details docs (the details doc
-      // carries the driver's exact coords + phone).
-      allow create: if signedIn() && notBlocked() && notUnverified()
-        && request.resource.data.driverId == request.auth.uid
-        && request.resource.data.requestId == requestId
-        && exists(/databases/$(database)/documents/sos_requests/$(requestId))
-        && get(/databases/$(database)/documents/sos_requests/$(requestId)).data.get('driverId', '') == request.auth.uid;
+      // P0-2: created only by the createSosRequest callable, together
+      // with its request (one transaction).
+      allow create: if false;
       // Driver reads own details; a mechanic reads them only after being
       // assigned (the mechanic app claims the doc right after accepting).
       // Admins read them for SOS oversight/disputes (audit 2026-10-24).

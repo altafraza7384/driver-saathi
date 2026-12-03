@@ -214,7 +214,7 @@ describe("profile-email consistency (audit H-M1)", () => {
 // an existing sos_requests doc owned by the caller. NOTE: every test uses
 // FRESH doc ids — the emulator persists state across tests, and setDoc on
 // an existing doc is an update (denied), not a create.
-describe("Car SOS request rules (no quotas)", () => {
+describe("Car SOS request rules (P0-2: create only via createSosRequest)", () => {
   let n = 0;
   const fresh = () => `rq${++n}`;
   const sosPayload = (id: string, over: Record<string, unknown> = {}) => ({
@@ -223,9 +223,9 @@ describe("Car SOS request rules (no quotas)", () => {
     status: "pending", mechanicId: null, mechanicName: null,
     mechanicPhone: null, chargesAgreed: null, rating: null, ...over,
   });
-  it("signed-in driver CAN create an SOS request (behaviour unchanged)", async () => {
+  it("P0-2: a signed-in driver can NOT create an SOS request directly, even a perfectly valid one (quota bypass closed)", async () => {
     const id = fresh();
-    await assertSucceeds(setDoc(doc(env.authenticatedContext("alice").firestore(), `sos_requests/${id}`), sosPayload(id)));
+    await assertFails(setDoc(doc(env.authenticatedContext("alice").firestore(), `sos_requests/${id}`), sosPayload(id)));
   });
   it("direct create is denied with a spoofed driverId", async () => {
     const id = fresh();
@@ -253,10 +253,10 @@ describe("Car SOS request rules (no quotas)", () => {
     await assertFails(setDoc(doc(env.authenticatedContext("alice").firestore(), `sos_request_details/${id}`),
       { id, requestId: "other", driverId: "alice", driverPhone: "9876543210" }));
   });
-  it("details create is allowed for the driver's own existing request (normal Car SOS flow unchanged)", async () => {
+  it("P0-2: details create is denied even for the driver's own existing request (only the callable writes it)", async () => {
     const id = fresh();
     await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), `sos_requests/${id}`), sosPayload(id)));
-    await assertSucceeds(setDoc(doc(env.authenticatedContext("alice").firestore(), `sos_request_details/${id}`),
+    await assertFails(setDoc(doc(env.authenticatedContext("alice").firestore(), `sos_request_details/${id}`),
       { id, requestId: id, driverId: "alice", driverPhone: "9876543210" }));
   });
   it("details create is denied when the matching request is missing or someone else's", async () => {
