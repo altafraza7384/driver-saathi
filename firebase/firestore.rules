@@ -401,14 +401,14 @@ service cloud.firestore {
     // mechanic can never clear their own strikes or unhold themselves.
     match /mechanics/{mechanicId} {
       allow create: if signedIn() && notBlocked() && mechanicId == request.auth.uid
-        && !request.resource.data.keys().hasAny(['status', 'warnings', 'warning_history', 'held_at', 'held_reason', 'isVerified', 'phoneVerified', 'phoneVerifiedAt']);
+        && !request.resource.data.keys().hasAny(['status', 'warnings', 'warning_history', 'held_at', 'held_reason', 'isVerified', 'phoneVerified', 'phoneVerifiedAt', 'rating', 'totalJobs']);
       allow read: if signedIn() && ((mechanicId == request.auth.uid && notBlocked()) || isAdmin());
       // update: only CHANGED fields are checked (diff().affectedKeys()) —
       // the merged document of a held mechanic always contains status, so
       // the old whole-document check locked held mechanics out of ALL
       // profile edits, not just status changes.
       allow update: if (signedIn() && notBlocked() && mechanicId == request.auth.uid
-        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['status', 'warnings', 'warning_history', 'held_at', 'held_reason', 'isVerified', 'phoneVerified', 'phoneVerifiedAt']))
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['status', 'warnings', 'warning_history', 'held_at', 'held_reason', 'isVerified', 'phoneVerified', 'phoneVerifiedAt', 'rating', 'totalJobs', 'uid']))
         || isAdmin();
       allow delete: if false;
     }
