@@ -11,13 +11,18 @@ const NativeAds = registerPlugin<NativeAdsPlugin>("NativeAds");
 // Real 'Driver Saathi Native Video' AdMob native unit.
 export const NATIVE_AD_UNIT_ID = "ca-app-pub-1994214977986364/8263891910";
 
+// Image-only native unit for the Home banner slot (Muse created it 2026-12-04;
+// ad unit IDs are not secrets). Keeps the Home slot free of video, which
+// needs a MediaView the banner layout does not have.
+export const NATIVE_AD_UNIT_ID_IMAGE = "ca-app-pub-1994214977986364/8933078937";
+
 export function isNativeAdsAvailable(): boolean {
   return Capacitor.getPlatform() === "android" && Capacitor.isPluginAvailable("NativeAds");
 }
 
-export async function showNativeAd(): Promise<void> {
+export async function showNativeAd(adUnitId: string = NATIVE_AD_UNIT_ID): Promise<void> {
   try {
-    await NativeAds.showNativeAd({ adUnitId: NATIVE_AD_UNIT_ID });
+    await NativeAds.showNativeAd({ adUnitId });
   } catch {
     // Ad failed to show; nothing to clean up.
   }

@@ -12,6 +12,8 @@ interface NativeAdSlotProps {
    * would float over the overlay.
    */
   hidden?: boolean;
+  /** AdMob native unit to load. Defaults to the video-capable unit. */
+  adUnitId?: string;
 }
 
 /**
@@ -27,7 +29,7 @@ interface NativeAdSlotProps {
  * settles — it is never in the wrong place, and the ad is never reloaded
  * (setAdRect only re-positions the existing view).
  */
-export default function NativeAdSlot({ height = 300, hidden = false }: NativeAdSlotProps) {
+export default function NativeAdSlot({ height = 300, hidden = false, adUnitId }: NativeAdSlotProps) {
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -71,7 +73,7 @@ export default function NativeAdSlot({ height = 300, hidden = false }: NativeAdS
         update();
       }, 150);
     };
-    void showNativeAd().then(update);
+    void showNativeAd(adUnitId).then(update);
     const scroller = findScroller(el);
     scroller?.addEventListener("scroll", onScroll, { passive: true });
     // The page scrolls on the window, not on a parent div: without this the
@@ -97,7 +99,7 @@ export default function NativeAdSlot({ height = 300, hidden = false }: NativeAdS
       window.removeEventListener("ds-keyboard", update);
       void hideNativeAd();
     };
-  }, [hidden]);
+  }, [hidden, adUnitId]);
 
   if (!isNativeAdsAvailable()) return null;
   return <div ref={ref} className="w-full" style={{ height }} aria-hidden="true" />;
