@@ -202,9 +202,9 @@ jobs:
                   "    signingConfigs {\n"
                   "        debug {\n"
                   "            storeFile file('test-debug.keystore')\n"
-                  "            storePassword System.getenv('DEBUG_KEYSTORE_PASSWORD')\n"
-                  "            keyAlias System.getenv('DEBUG_KEY_ALIAS')\n"
-                  "            keyPassword System.getenv('DEBUG_KEY_PASSWORD')\n"
+                  "            storePassword System.getenv('DEBUG_KEYSTORE_PASSWORD')?.trim()\n"
+                  "            keyAlias System.getenv('DEBUG_KEY_ALIAS')?.trim()\n"
+                  "            keyPassword System.getenv('DEBUG_KEY_PASSWORD')?.trim()\n"
                   "        }\n"
                   "    }\n"
               )
@@ -215,8 +215,28 @@ jobs:
               print("debug signingConfig wired to the test keystore")
           PY
           echo "USE_TEST_KEY=1" >> "$GITHUB_ENV"
+          # Trim stray spaces/newlines that can sneak into a pasted secret.
+          trim() { printf '%s' "$1" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//'; }
+          export KS_PASS="$(trim "$DEBUG_KEYSTORE_PASSWORD")"
+          KS_ALIAS="$(trim "$DEBUG_KEY_ALIAS")"
+          ks=android/app/test-debug.keystore
+          echo "Keystore file: $(wc -c < "$ks") bytes"
+          if ! out=$(keytool -list -v -keystore "$ks" -storepass:env KS_PASS 2>&1); then
+            echo "::error::Could not open the test keystore. keytool said (no secrets in this text):"
+            echo "$out" | head -3
+            echo "Likely: wrong DEBUG_KEYSTORE_PASSWORD, or DEBUG_KEYSTORE_BASE64 is not the base64 of the whole keystore file."
+            exit 1
+          fi
+          echo "Keystore opened. Type and alias names found (alias names are not secret):"
+          echo "$out" | grep -E "^Keystore type:|^Alias name:" 
+          echo "Alias given in DEBUG_KEY_ALIAS (after trim): $KS_ALIAS"
+          if ! echo "$out" | grep -qixF "Alias name: $KS_ALIAS"; then
+            echo "::error::DEBUG_KEY_ALIAS does not match any alias in the keystore. Use one of the alias names listed above."
+            exit 1
+          fi
           echo "Public fingerprints of the test key (register these in Firebase):"
-          keytool -list -v -keystore android/app/test-debug.keystore -storepass:env DEBUG_KEYSTORE_PASSWORD -alias "$DEBUG_KEY_ALIAS" 2>/dev/null | grep -E "^\s*(SHA1|SHA256):" || { echo "::error::Could not read the test key (check alias and passwords)"; exit 1; }
+          keytool -list -v -keystore "$ks" -storepass:env KS_PASS -alias "$KS_ALIAS" 2>/dev/null | grep -E "^\s*(SHA1|SHA256):" || { echo "::error::Could not read the key entry"; exit 1; }
+
       - name: Build debug APK
         working-directory: android
         env:
