@@ -1,11 +1,16 @@
 # Driver Saathi - debug APK for testing on the owner's own phone.
 #
-# NOT a Play release. It never touches Play, never uses the release keystore
-# and never changes any signing key: the APK is signed with the throwaway
-# Android debug key that Gradle creates on the runner, so each build has a
-# different signature (an older install must be uninstalled first, and a
-# Google Sign-In SHA-1 for this key is not registered; email/password login
-# works).
+# NOT a Play release. It never touches Play and never uses the release
+# keystore or the ANDROID_KEYSTORE_* secrets. The APK is signed with a stable
+# TEST keystore that the owner side (Muse) creates and stores ONLY as GitHub
+# secrets DEBUG_KEYSTORE_BASE64, DEBUG_KEYSTORE_PASSWORD, DEBUG_KEY_ALIAS and
+# DEBUG_KEY_PASSWORD. Because the key is stable, the SHA-1 / SHA-256 of that
+# key can be registered once in Firebase (Android app com.driversaathi.app),
+# so Google Sign-In works and updates install over the previous test build.
+# The build log prints only the public SHA-1 / SHA-256 fingerprints, never
+# the keystore or any password. Without the DEBUG_KEYSTORE_* secrets a
+# dispatch run fails with a clear message; a pull request check falls back to
+# the throwaway Gradle debug key (no Google Sign-In, nothing uploaded).
 #
 # The app keeps loading the live site through server.url (capacitor.config.ts
 # is NOT changed), so web changes keep arriving without a new APK. The APK
@@ -14,7 +19,8 @@
 #
 # Manual only: nothing builds on merge. A pull request that changes this file
 # runs the same build as a check (no google-services.json, nothing uploaded).
-# For a dispatch run the google-services.json secret must exist; the job fails
+# For a dispatch run the google-services.json secret and the DEBUG_KEYSTORE_*
+# secrets must exist; the job fails
 # with a clear message if not. Download the APK from the run's Artifacts
 # (kept 7 days). Do not test live SOS or real payments with this build.
 name: Android Debug APK
@@ -167,8 +173,56 @@ jobs:
           else
             echo "::warning::No google-services.json (pull request check build only). Google sign-in and push would not work in this build, and it is not uploaded."
           fi
+      - name: Wire stable test-key signing into the generated Gradle project
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          DEBUG_KEYSTORE_PASSWORD: ${{ secrets.DEBUG_KEYSTORE_PASSWORD }}
+          DEBUG_KEY_ALIAS: ${{ secrets.DEBUG_KEY_ALIAS }}
+          DEBUG_KEY_PASSWORD: ${{ secrets.DEBUG_KEY_PASSWORD }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ -z "$DEBUG_KEYSTORE_BASE64" ] || [ -z "$DEBUG_KEYSTORE_PASSWORD" ] || [ -z "$DEBUG_KEY_ALIAS" ] || [ -z "$DEBUG_KEY_PASSWORD" ]; then
+            if [ "$EVENT" = "workflow_dispatch" ]; then
+              echo "::error::Test keystore secrets are missing. Add DEBUG_KEYSTORE_BASE64, DEBUG_KEYSTORE_PASSWORD, DEBUG_KEY_ALIAS and DEBUG_KEY_PASSWORD in Repository Settings > Secrets and variables > Actions. Never send a keystore or password in chat."
+              exit 1
+            fi
+            echo "::warning::No test keystore secrets (pull request check build only). Using the throwaway Gradle debug key."
+            echo "USE_TEST_KEY=0" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          echo "$DEBUG_KEYSTORE_BASE64" | base64 --decode > android/app/test-debug.keystore
+          python3 - << 'PY'
+          import re
+          p = "android/app/build.gradle"
+          s = open(p).read()
+          if "test-debug.keystore" in s:
+              print("test signing already wired, skipped")
+          else:
+              signing = (
+                  "    signingConfigs {\n"
+                  "        debug {\n"
+                  "            storeFile file('test-debug.keystore')\n"
+                  "            storePassword System.getenv('DEBUG_KEYSTORE_PASSWORD')\n"
+                  "            keyAlias System.getenv('DEBUG_KEY_ALIAS')\n"
+                  "            keyPassword System.getenv('DEBUG_KEY_PASSWORD')\n"
+                  "        }\n"
+                  "    }\n"
+              )
+              s, n = re.subn(r"^android \{\n", lambda m: m.group(0) + signing, s, count=1, flags=re.M)
+              if n != 1:
+                  raise SystemExit("build.gradle android block not recognised; test signing NOT wired")
+              open(p, "w").write(s)
+              print("debug signingConfig wired to the test keystore")
+          PY
+          echo "USE_TEST_KEY=1" >> "$GITHUB_ENV"
+          echo "Public fingerprints of the test key (register these in Firebase):"
+          keytool -list -v -keystore android/app/test-debug.keystore -storepass:env DEBUG_KEYSTORE_PASSWORD -alias "$DEBUG_KEY_ALIAS" 2>/dev/null | grep -E "^\s*(SHA1|SHA256):" || { echo "::error::Could not read the test key (check alias and passwords)"; exit 1; }
       - name: Build debug APK
         working-directory: android
+        env:
+          DEBUG_KEYSTORE_PASSWORD: ${{ secrets.DEBUG_KEYSTORE_PASSWORD }}
+          DEBUG_KEY_ALIAS: ${{ secrets.DEBUG_KEY_ALIAS }}
+          DEBUG_KEY_PASSWORD: ${{ secrets.DEBUG_KEY_PASSWORD }}
         run: ./gradlew assembleDebug --no-daemon
       - name: Check the APK is a debug build and still loads the live site
         run: |
@@ -176,6 +230,11 @@ jobs:
           test -f "$f" || { echo "::error::APK not produced"; exit 1; }
           grep -q "driver-saathi-app.web.app" android/app/src/main/assets/capacitor.config.json || { echo "::error::server.url is not the live site"; exit 1; }
           ls -l "$f"
+          echo "Signer fingerprints of the built APK:"
+          apksigner=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          certs=$("$apksigner" verify --print-certs "$f") || { echo "::error::APK signature verification failed"; exit 1; }
+          echo "$certs" | grep -E "SHA-(1|256) digest"
+          if [ "$USE_TEST_KEY" = "1" ] && echo "$certs" | grep -qi "CN=Android Debug"; then echo "::error::APK is signed with the throwaway debug key, not the test key"; exit 1; fi
       - name: Upload debug APK artifact
         if: ${{ github.event_name == 'workflow_dispatch' }}
         uses: actions/upload-artifact@v4
