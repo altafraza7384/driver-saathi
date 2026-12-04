@@ -236,7 +236,7 @@ export default function HomePage() {
       <div>
         <Card className="border-0 shadow-sm overflow-hidden">
           <CardContent className="p-2">
-            <NativeAdSlot height={50} hidden={bellOpen} />
+            <NativeAdSlot height={140} hidden={bellOpen} />
           </CardContent>
         </Card>
       </div>
