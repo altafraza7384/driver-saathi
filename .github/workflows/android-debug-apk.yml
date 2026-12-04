@@ -1,0 +1,186 @@
+# Driver Saathi - debug APK for testing on the owner's own phone.
+#
+# NOT a Play release. It never touches Play, never uses the release keystore
+# and never changes any signing key: the APK is signed with the throwaway
+# Android debug key that Gradle creates on the runner, so each build has a
+# different signature (an older install must be uninstalled first, and a
+# Google Sign-In SHA-1 for this key is not registered; email/password login
+# works).
+#
+# The app keeps loading the live site through server.url (capacitor.config.ts
+# is NOT changed), so web changes keep arriving without a new APK. The APK
+# carries only the native shell and plugins (AdMob native ad, push, location,
+# splash, permissions).
+#
+# Manual only: nothing builds on merge. A pull request that changes this file
+# runs the same build as a check (no google-services.json, nothing uploaded).
+# For a dispatch run the google-services.json secret must exist; the job fails
+# with a clear message if not. Download the APK from the run's Artifacts
+# (kept 7 days). Do not test live SOS or real payments with this build.
+name: Android Debug APK
+
+"on":
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/android-debug-apk.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build-debug-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      # The ubuntu-latest runner already ships the Android SDK. The
+      # android-actions/setup-android step failed on every Play-release run
+      # (it tries to install the retired "tools" package), so it is not used.
+      - name: Verify preinstalled Android SDK
+        run: |
+          test -d "$ANDROID_HOME" || { echo "::error::Android SDK not found on runner"; exit 1; }
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          ls "$ANDROID_HOME/platforms" || true
+      # This repo's package manager is bun (bun.lock is the source of
+      # truth); package-lock.json is stale, so npm ci fails on it
+      # (same failure the Hosting workflow hit 2026-10-24). Node is
+      # kept only so the `npx cap` steps below can run.
+      - name: Install dependencies
+        run: bun install
+
+      - name: Build web bundle
+        run: bun run build
+
+      - name: Generate Android platform and sync plugins
+        run: |
+          npx cap add android
+          npx cap sync android
+
+      - name: Generate native launcher icons and splash from repo assets
+        # @capacitor/assets runs via npx (no new dependency). v3 reads
+        # assets/icon.png (1024) plus assets/icon-foreground.png and
+        # assets/icon-background.png (both transparent, so the badge
+        # shows as a circle, not a square, on the splash screen and
+        # launcher). It writes the mipmap launcher icons and the
+        # drawable/splash used by the launch theme. No animation and no
+        # duration change, so the 1-second splash rule stays intact
+        # (system splash only).
+        run: npx -y @capacitor/assets generate --android
+
+      - name: Brand-coloured launch splash (Android 12+)
+        # Android 12+ draws the system splash on windowSplashScreenBackground
+        # (white by default). Use the app's navy so launch -> splash ->
+        # index.html loader is one continuous screen, never a white flash.
+        # The splash is hidden by the web app once its loader has painted
+        # (capacitor.config.ts SplashScreen.launchAutoHide=false).
+        run: |
+          python3 - << 'PY'
+          import os
+          os.makedirs("android/app/src/main/res/values", exist_ok=True)
+          p = "android/app/src/main/res/values/styles.xml"
+          s = open(p).read()
+          if "windowSplashScreenBackground" not in s:
+              s = s.replace(
+                  '<style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">',
+                  '<style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">\n'
+                  '        <item name="windowSplashScreenBackground">#0b2a5b</item>',
+                  1,
+              )
+              open(p, "w").write(s)
+              print("splash background set")
+          PY
+
+      - name: Patch Android launch theme (system splash icon)
+        run: "bun run cap:patch"
+        
+      - name: Bump versionCode / versionName
+        # Play rejects a re-uploaded versionCode, so every run gets a
+        # unique one from the run number (monotonic per workflow).
+        run: |
+          python3 - << 'PY'
+          import re, os
+          p = "android/app/build.gradle"
+          s = open(p).read()
+          run = os.environ["GITHUB_RUN_NUMBER"]
+          s = re.sub(r"versionCode \d+", f"versionCode {run}", s)
+          s = re.sub(r'versionName "[^"]+"', f'versionName "1.0.{run}"', s)
+          open(p, "w").write(s)
+          print(f"versionCode={run} versionName=1.0.{run}")
+          PY
+
+      - name: Inject AdMob App ID into AndroidManifest
+        # The AdMob plugin does not add this itself; without it the app
+        # crashed on launch in an earlier build. Idempotent: skips when
+        # the meta-data is already present. This ID is public (it is in
+        # app-ads.txt and src/lib/admob.ts), not a secret.
+        run: |
+          python3 - << 'PY'
+          p = "android/app/src/main/AndroidManifest.xml"
+          s = open(p).read()
+          if "com.google.android.gms.ads.APPLICATION_ID" not in s:
+              meta = ('        <meta-data\n'
+                      '            android:name="com.google.android.gms.ads.APPLICATION_ID"\n'
+                      '            android:value="ca-app-pub-1994214977986364~6230883263" />\n')
+              s = s.replace("</application>", meta + "    </application>", 1)
+              open(p, "w").write(s)
+              print("AdMob App ID injected")
+          else:
+              print("AdMob App ID already present, skipped")
+          PY
+      - name: Inject location permissions into AndroidManifest
+        # The Geolocation plugin does not add these itself; without them a
+        # fresh cap add+sync build ships with no location permission and Car
+        # SOS cannot get GPS (found in v13). Same script hand builds run.
+        run: python3 scripts/inject-android-location-permissions.py
+          
+
+      - name: Add google-services.json
+        env:
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
+            echo "$GOOGLE_SERVICES_JSON_BASE64" | base64 --decode > android/app/google-services.json
+            node -e 'const x=require("./android/app/google-services.json"); if (!(x.client||[]).some(c=>c.client_info&&c.client_info.android_client_info&&c.client_info.android_client_info.package_name==="com.driversaathi.app")) { console.error("google-services.json is not for com.driversaathi.app"); process.exit(1); }'
+            echo "google-services.json written (package name checked; contents are never printed)"
+          elif [ "$EVENT" = "workflow_dispatch" ]; then
+            echo "::error::GOOGLE_SERVICES_JSON_BASE64 secret is missing. Add it in Repository Settings > Secrets and variables > Actions (base64 of google-services.json for com.driversaathi.app). Never send it in chat."
+            exit 1
+          else
+            echo "::warning::No google-services.json (pull request check build only). Google sign-in and push would not work in this build, and it is not uploaded."
+          fi
+      - name: Build debug APK
+        working-directory: android
+        run: ./gradlew assembleDebug --no-daemon
+      - name: Check the APK is a debug build and still loads the live site
+        run: |
+          f=android/app/build/outputs/apk/debug/app-debug.apk
+          test -f "$f" || { echo "::error::APK not produced"; exit 1; }
+          grep -q "driver-saathi-app.web.app" android/app/src/main/assets/capacitor.config.json || { echo "::error::server.url is not the live site"; exit 1; }
+          ls -l "$f"
+      - name: Upload debug APK artifact
+        if: ${{ github.event_name == 'workflow_dispatch' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: driver-saathi-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
