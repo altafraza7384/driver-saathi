@@ -1,4 +1,4 @@
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useI18n } from "@/lib/i18n";
 import { Button } from "@/components/ui/button";
@@ -12,6 +12,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
+import { useAuth } from "@/hooks/useAuth";
 import { formatAuthError, useAuthActions } from "@/hooks/useAuthActions";
 import { BACKEND } from "@/lib/backend";
 import { isAdminOnlyAccount } from "@/lib/admin-only";
@@ -36,6 +37,13 @@ export default function AuthPage() {
   const { toast } = useToast();
   const navigate = useNavigate();
   const { signInWithPassword, signUpWithPassword, signInWithGoogle } = useAuthActions();
+  const { user: signedInUser } = useAuth();
+
+  // Already signed in (for example the saved session restored a moment after
+  // the login screen showed): never leave the user on the login screen.
+  useEffect(() => {
+    if (signedInUser) navigate(isAdminOnlyAccount(signedInUser.email) ? "/admin" : "/", { replace: true });
+  }, [signedInUser, navigate]);
 
   const handleRetry = (attempt: number, maxRetries: number) => {
     setRetryInfo(t("auth.slowRetry", { attempt, maxRetries }));
