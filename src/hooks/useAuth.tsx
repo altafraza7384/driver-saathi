@@ -71,9 +71,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     // Always bootstrap session — keep user logged in indefinitely
     const bootstrapSession = async () => {
+      // Safety cap only for a hung storage read. A slow network must never
+      // look like a logout: the stored user restores without the network
+      // (authStateReady), and getSession no longer waits on a token refresh.
       fallbackTimer = setTimeout(() => {
         if (isMounted) setLoading(false);
-      }, 4000);
+      }, 20000);
 
       try {
         const { data, error } = await db.auth.getSession();
