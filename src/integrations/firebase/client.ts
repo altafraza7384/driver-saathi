@@ -11,6 +11,7 @@ import {
 import { getStorage, type FirebaseStorage } from "firebase/storage";
 import { getFunctions, type Functions } from "firebase/functions";
 import { Capacitor } from "@capacitor/core";
+import { initAppCheck } from "./appCheck";
 
 // Firebase WEB app config (Firebase console > Project settings > Your apps >
 // Web app). These are public identifiers, not secrets. Values come from
@@ -27,6 +28,10 @@ const firebaseConfig = {
 export const firebaseApp: FirebaseApp = getApps().length
   ? getApp()
   : initializeApp(firebaseConfig);
+
+// App Check (monitor mode, init only). Must run right after initializeApp and
+// before the other Firebase services are created. Fail-soft, see appCheck.ts.
+initAppCheck(firebaseApp);
 
 export const firebaseAuth: Auth = getAuth(firebaseApp);
 
