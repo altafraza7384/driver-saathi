@@ -317,7 +317,24 @@ const authAdapter = {
   async getSession() {
     try {
       const u = await readyUser();
-      return { data: { session: await buildSession(u) }, error: null };
+      if (!u) return { data: { session: null }, error: null };
+      // The stored user is enough to be "logged in". Do not let a slow or
+      // offline token refresh hold the boot screen: after 2.5s continue with
+      // an empty token (same as the offline path in buildSession); the SDK
+      // refreshes it on demand and onIdTokenChanged delivers it later.
+      const quick = {
+        access_token: "",
+        refresh_token: "",
+        token_type: "bearer",
+        expires_in: 3600,
+        expires_at: Math.floor(Date.now() / 1000) + 3600,
+        user: mapUser(u),
+      };
+      const session = await Promise.race([
+        buildSession(u),
+        sleep(2500).then(() => quick),
+      ]);
+      return { data: { session }, error: null };
     } catch (e) {
       return { data: { session: null }, error: toErr(e) };
     }
