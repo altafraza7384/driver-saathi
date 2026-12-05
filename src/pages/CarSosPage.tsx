@@ -322,8 +322,8 @@ export default function CarSosPage() {
                   </Button>
                 )}
                 {active.status !== "pending" && (
-                  <div className="flex-1 space-y-2">
-                    <div className="flex items-center gap-1">
+                  <div className="min-w-0 flex-1 space-y-2">
+                    <div className="flex flex-wrap items-center gap-1">
                       <span className="mr-1 text-xs text-muted-foreground">
                         {t("carSos.rate")}
                       </span>
