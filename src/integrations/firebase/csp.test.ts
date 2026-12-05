@@ -111,3 +111,31 @@ describe("CSP allows Firebase Google web-auth", () => {
     }
   });
 });
+
+describe("CSP allows reCAPTCHA Enterprise (App Check)", () => {
+  const all = () => [
+    readCspFromFirebaseJson(),
+    readCspFromPublicHeaders(),
+    readCspFromDeployWorkflow(),
+  ];
+
+  it("script-src allows the reCAPTCHA script hosts", () => {
+    for (const csp of all()) {
+      expect(scriptSrc(csp)).toContain("https://www.google.com/recaptcha/");
+      expect(scriptSrc(csp)).toContain("https://www.gstatic.com/recaptcha/");
+    }
+  });
+
+  it("frame-src allows the reCAPTCHA frames", () => {
+    for (const csp of all()) {
+      expect(csp).toMatch(/frame-src [^;]*https:\/\/www\.google\.com\/recaptcha\//);
+      expect(csp).toMatch(/frame-src [^;]*https:\/\/recaptcha\.google\.com\/recaptcha\//);
+    }
+  });
+
+  it("connect-src allows reCAPTCHA", () => {
+    for (const csp of all()) {
+      expect(csp).toMatch(/connect-src [^;]*https:\/\/www\.google\.com\/recaptcha\//);
+    }
+  });
+});
