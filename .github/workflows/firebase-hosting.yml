@@ -82,6 +82,11 @@ jobs:
 
       - name: Install dependencies (bun)
         run: bun install
+      # .env is gitignored now (audit 2026-12-10). env.public is the
+      # committed source of the publishable VITE_* values; copy it so the
+      # build sees the same config it always did.
+      - name: Write .env from env.public
+        run: cp env.public .env
 
       # Typecheck gate (audit 2026-10-24): vite build does NOT
       # typecheck, so the 2026-10-23 Finance white-screen (a missing
@@ -93,15 +98,16 @@ jobs:
       - name: Typecheck
         run: bun x tsc -p tsconfig.app.json --noEmit
 
-      # .env is tracked in this repo (Lovable builds read it). Its keys
-      # must all be publishable VITE_* client keys — a non-VITE_ secret
-      # added later would be committed silently (audit 2026-10-24).
-      - name: Guard tracked .env (no non-VITE_ secrets)
+      # .env is no longer committed (audit 2026-12-10); env.public is, and
+      # it is the only env file a build reads. Its keys must all be
+      # publishable VITE_* client keys - a non-VITE_ secret added later
+      # would be committed silently (audit 2026-10-24).
+      - name: Guard env.public (no non-VITE_ secrets)
         run: |
-          # grep -q prints nothing, so the old pipe to a second grep never
-          # saw any input and the guard could not fail (audit K-M1).
-          if grep -E '^[A-Z][A-Z0-9_]*=' .env | grep -v '^VITE_' | grep -q .; then
-            echo "ERROR: non-VITE_ key found in tracked .env" >&2
+          # grep -q prints nothing, so a pipe to a second grep never sees
+          # input and cannot fail (audit K-M1). Keep the -q on the first.
+          if grep -E '^[A-Z][A-Z0-9_]*=' env.public | grep -v '^VITE_' | grep -q .; then
+            echo "ERROR: non-VITE_ key found in env.public" >&2
             exit 1
           fi
 
