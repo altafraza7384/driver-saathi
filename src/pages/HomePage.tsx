@@ -194,11 +194,11 @@ export default function HomePage() {
   return (
     <div className="space-y-5">
       {/* Sticky Header */}
-      <div className="sticky top-0 z-40 bg-background/95 backdrop-blur-md px-4 pt-6 pb-3 border-b border-border/50">
+      <div className="sticky top-0 z-40 bg-background/95 backdrop-blur-md px-4 pt-4 pb-2 border-b border-border/50">
         <div className="flex items-center justify-between">
           <div>
-            <p className="text-sm text-muted-foreground">{t("home.greeting")} {t(getGreetingKey())} 👋</p>
-            <h1 className="text-2xl font-bold">{driverName}</h1>
+            <p className="text-sm leading-tight text-muted-foreground">{t("home.greeting")} {t(getGreetingKey())} 👋</p>
+            <h1 className="text-xl font-bold leading-tight">{driverName}</h1>
           </div>
           <NotificationBell open={bellOpen} onOpenChange={setBellOpen} />
         </div>
