@@ -26,6 +26,11 @@ jobs:
         run: test -f bun.lock
       - name: Install dependencies (bun)
         run: bun install
+      # .env is gitignored now (audit 2026-12-10). env.public is the
+      # committed source of the publishable VITE_* values; copy it so the
+      # build sees the same config it always did.
+      - name: Write .env from env.public
+        run: cp env.public .env
       - name: Lint
         run: bun run lint
       - name: Test
