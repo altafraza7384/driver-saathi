@@ -41,6 +41,8 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import RecurringExpenses from "@/components/RecurringExpenses";
+import SetAsideControl from "@/components/SetAsideControl";
+import { debtCheckpointSource } from "@/lib/emiCheckpoint";
 import { Skeleton } from "@/components/ui/skeleton";
 
 type Debt = {
@@ -610,6 +612,7 @@ export default function DebtsPage() {
                     {toAmount(debt.emi_amount) > 0 && (
                       <p className="text-xs text-muted-foreground">{t("debt.emiPerMonth", { amount: formatINR(Math.round(toAmount(debt.emi_amount))) })}</p>
                     )}
+                    <SetAsideControl source={debtCheckpointSource(debt)} />
                     {debt.is_active !== false && (
                       <>
                         {payDebtId === debt.id ? (

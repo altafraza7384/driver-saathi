@@ -1001,6 +1001,39 @@ export type Database = {
         }
         Relationships: []
       }
+      recurring_set_asides: {
+        Row: {
+          amount: number
+          created_at: string
+          cycle: string
+          id: string
+          source_id: string
+          source_type: string
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          amount: number
+          created_at?: string
+          cycle: string
+          id?: string
+          source_id: string
+          source_type: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          amount?: number
+          created_at?: string
+          cycle?: string
+          id?: string
+          source_id?: string
+          source_type?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
       reminders: {
         Row: {
           category: string
