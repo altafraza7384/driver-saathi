@@ -17,11 +17,11 @@ import {
 
 /**
  * Home widget: today's earning checkpoints (trial planning targets, editable
- * in /routine) next to today's actual gross. Shown between the earnings card
+ * in /routine). Shown between the earnings card
  * and quick actions; renders nothing while settings load so the page does
  * not shift.
  */
-export default function RoutineCheckpointCard({ todayIncome }: { todayIncome: number }) {
+export default function RoutineCheckpointCard() {
   const { t } = useI18n();
   const { user } = useAuth();
   const navigate = useNavigate();
