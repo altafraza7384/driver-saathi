@@ -23,6 +23,9 @@
 # secrets must exist; the job fails
 # with a clear message if not. Download the APK from the run's Artifacts
 # (kept 7 days). Do not test live SOS or real payments with this build.
+# Every dispatch run also publishes the APK to a GitHub Release tagged
+# test-apk-1.0.<run number>, so the owner can open a plain link on his phone
+# and install without signing in to GitHub.
 name: Android Debug APK
 
 "on":
@@ -32,7 +35,7 @@ name: Android Debug APK
       - ".github/workflows/android-debug-apk.yml"
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-debug-apk:
@@ -263,3 +266,26 @@ jobs:
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 7
+
+      - name: Publish the APK to a GitHub Release
+        # A release asset on a public repository can be downloaded without a
+        # GitHub login, unlike a workflow artifact. Tag and title carry the
+        # version the build just stamped (1.0.<run number>).
+        if: ${{ github.event_name == 'workflow_dispatch' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="test-apk-1.0.${GITHUB_RUN_NUMBER}"
+          gh release create "$tag" android/app/build/outputs/apk/debug/app-debug.apk \
+            --title "Driver Saathi test APK 1.0.${GITHUB_RUN_NUMBER}" \
+            --target "$GITHUB_SHA" \
+            --prerelease \
+            --notes "Debug test build for the owner's own phone. Not a Play release.
+
+          Version: 1.0.${GITHUB_RUN_NUMBER} (versionCode ${GITHUB_RUN_NUMBER})
+          Built from: ${GITHUB_SHA}
+          Signed with the stable test keystore, so it installs over the previous test build.
+
+          The app loads the live site (server.url), so web changes arrive without a new APK.
+          Do not use this build for live SOS or real payments."
+          echo "Release: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$tag"
