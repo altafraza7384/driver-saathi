@@ -3,8 +3,16 @@ import { createClient } from '@supabase/supabase-js';
 import type { Database } from './types';
 import { brokeredPreviewStorage } from './previewAuthStorage';
 
-const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
-const SUPABASE_PUBLISHABLE_KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
+// The app ships on Firebase (VITE_BACKEND=firebase) and the Supabase project
+// this pointed at is retired, so VITE_SUPABASE_URL and
+// VITE_SUPABASE_PUBLISHABLE_KEY are no longer in env.public and nothing here
+// reaches the bundle. backend.ts still imports this module eagerly, so the
+// client is built with inert placeholders to keep app start-up free of a
+// "supabaseUrl is required" crash. A Supabase code path that actually ran
+// would now fail at its network call, which is the intended signal that the
+// backend is unconfigured.
+const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL ?? "https://unconfigured.invalid";
+const SUPABASE_PUBLISHABLE_KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY ?? "unconfigured";
 
 // Import the supabase client like this:
 // import { supabase } from "@/integrations/supabase/client";
