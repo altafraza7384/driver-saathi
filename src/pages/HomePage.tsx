@@ -220,13 +220,13 @@ export default function HomePage() {
         )}
       <div className="animate-in fade-in duration-300">
         <Card className="overflow-hidden border-0 bg-gradient-to-br from-primary to-primary/80 text-primary-foreground shadow-lg">
-          <CardContent className="p-5">
+          <CardContent className="p-4">
             {/* Earnings = today's income, so paying rent can't turn
                 "Today's Earnings" into -₹8,000 (QA 2026-11-01). Expenses
                 and the net result are shown underneath. */}
             <p className="text-sm font-medium opacity-90">{t("home.todayEarnings")}</p>
-            <p className="mt-1 text-3xl font-extrabold tracking-tight">{formatINR(todayIncome)}</p>
-            <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-sm opacity-90">
+            <p className="mt-0.5 text-3xl font-extrabold tracking-tight">{formatINR(todayIncome)}</p>
+            <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm opacity-90">
               <span>{t("home.expense")}: {formatINR(todayExpense)}</span>
               <span className="font-semibold">{t("home.netToday")}: {formatINR(todayIncome - todayExpense)}</span>
             </div>
@@ -247,12 +247,12 @@ export default function HomePage() {
       <RoutineCheckpointCard todayIncome={todayIncome} />
 
       <section className="animate-in fade-in slide-in-from-bottom-2 duration-300">
-        <h2 className="mb-3 text-base font-bold">{t("home.quickActions")}</h2>
+        <h2 className="mb-2 text-base font-bold">{t("home.quickActions")}</h2>
         <div className="grid grid-cols-5 gap-3 w-full">
           {quickActions.map((action) => (
-            <button key={action.labelKey} onClick={() => navigate(action.path)} className="flex flex-col items-center gap-2 w-full active:scale-95 transition-transform">
-              <div className={`flex w-full aspect-square items-center justify-center rounded-2xl ${action.color} shadow-md`}>
-                <action.icon className="h-7 w-7 sm:h-8 sm:w-8" />
+            <button key={action.labelKey} onClick={() => navigate(action.path)} className="flex flex-col items-center gap-1.5 w-full active:scale-95 transition-transform">
+              <div className={`flex h-14 w-full items-center justify-center rounded-2xl ${action.color} shadow-md`}>
+                <action.icon className="h-6 w-6" />
               </div>
               <span className="text-center text-[11px] sm:text-xs font-extrabold leading-tight text-muted-foreground w-full truncate">{t(action.labelKey)}</span>
             </button>
