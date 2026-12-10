@@ -168,7 +168,7 @@ service cloud.firestore {
                 'car_checks','car_documents','health_logs','emergency_contacts',
                 'platform_affiliations','chat_messages',
                 'recurring_expenses','recurring_expense_payments','budgets',
-                'habits','habit_logs','routine_settings'];
+                'habits','habit_logs','routine_settings','recurring_set_asides'];
       }
       match /{collection}/{docId} {
         allow read, delete: if ((isOwner(uid) && notBlocked() && notUnverified()) || isAdmin()) && collection in ownedCollections();
