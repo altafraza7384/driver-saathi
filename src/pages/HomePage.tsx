@@ -198,7 +198,7 @@ export default function HomePage() {
         <div className="flex items-center justify-between">
           <div>
             <p className="text-sm leading-tight text-muted-foreground">{t("home.greeting")} {t(getGreetingKey())} 👋</p>
-            <h1 className="text-xl font-bold leading-tight">{driverName}</h1>
+            <h1 className="text-lg font-bold leading-tight">{driverName}</h1>
           </div>
           <NotificationBell open={bellOpen} onOpenChange={setBellOpen} />
         </div>
