@@ -9,7 +9,10 @@ const config: CapacitorConfig = {
     // Moved 2026-10-24 from driver-saathi.lovable.app to Firebase Hosting
     // (badge-free). Native-only change: needs a new APK/AAB to take effect
     // in the installed app; web changes still reach it via this URL.
-    url: 'https://driver-saathi-app.web.app',
+    // TEMPORARY TEST BRANCH ONLY (2026-12-10): the App Check diagnostic
+    // strip needs ?appcheckdiag=1 in the start URL. Never merge this into
+    // main - the shipped app must open the clean URL.
+    url: 'https://driver-saathi-app.web.app/?appcheckdiag=1',
   },
   plugins: {
     SplashScreen: {
