@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
-import { ChevronRight, PiggyBank } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import { db } from "@/lib/backend";
@@ -19,6 +19,11 @@ function dueLabel(value: string): string {
  * and bills - how much is set aside, how much is left, which payment comes
  * next. Reads the same records the Debts page already holds (nothing is
  * entered twice) and the set-asides written by SetAsideControl.
+ *
+ * Deliberately a slim row (owner picked this over the earlier block card,
+ * 2026-12-10): a small section label, then one compact line per payment -
+ * name, set aside / target, a thin progress bar and the due date. The full
+ * numbers live on the Debts page, which the header opens.
  *
  * Renders nothing until there is at least one debt with an EMI or one
  * active bill, so a driver with neither never sees an empty card. Like the
@@ -70,31 +75,26 @@ export default function EmiCheckpointCard() {
   return (
     <section className="animate-in fade-in duration-300">
       <Card className="border-0 shadow-sm">
-        <CardContent className="space-y-3 p-3">
-          <button className="flex w-full items-center justify-between gap-2 text-left" onClick={() => navigate("/debts")}>
-            <div className="flex items-center gap-3">
-              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                <PiggyBank className="h-4 w-4" />
-              </div>
-              <p className="text-sm font-semibold">{t("emi.homeTitle")}</p>
-            </div>
-            <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
+        <CardContent className="p-0">
+          <button
+            className="flex w-full items-center justify-between gap-2 px-3.5 pb-0.5 pt-2.5 text-left"
+            onClick={() => navigate("/debts")}
+          >
+            <span className="text-[11px] font-semibold text-muted-foreground">{t("emi.homeTitle")}</span>
+            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
           </button>
           {items.map((item) => (
-            <div key={`${item.kind}-${item.id}`} className="space-y-1">
-              <div className="flex items-center justify-between gap-2 text-xs">
-                <span className="truncate font-medium">{item.name}</span>
-                <span className="shrink-0 text-muted-foreground">{t("emi.dueOn", { date: dueLabel(item.dueDate) })}</span>
+            <div key={`${item.kind}-${item.id}`} className="flex items-center gap-2.5 px-3.5 pb-2 last:pb-2.5">
+              <div className="min-w-0 flex-1">
+                <div className="flex items-baseline justify-between gap-2 text-xs">
+                  <span className="truncate font-semibold">{item.name}</span>
+                  <span className="shrink-0 tabular-nums text-muted-foreground">
+                    {formatINR(item.setAside)} / {formatINR(item.amount, false)}
+                  </span>
+                </div>
+                <Progress value={item.percent} className="mt-1 h-1" />
               </div>
-              <Progress value={item.percent} className="h-1.5" />
-              <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
-                <span>{t("emi.progress", { saved: formatINR(item.setAside), target: formatINR(item.amount) })}</span>
-                <span className="shrink-0">
-                  {item.remaining <= 0
-                    ? t("emi.complete", { target: formatINR(item.amount) })
-                    : t("emi.remaining", { amount: formatINR(item.remaining) })}
-                </span>
-              </div>
+              <span className="shrink-0 text-[11px] text-muted-foreground">{dueLabel(item.dueDate)}</span>
             </div>
           ))}
         </CardContent>
