@@ -7,6 +7,7 @@ import {
   cycleKeyOf,
   debtCheckpointSource,
   debtDueDay,
+  dueCheckpointNotices,
   nextDueDate,
   progressFor,
   sumSetAsides,
@@ -167,5 +168,40 @@ describe("source builders", () => {
   it("billCheckpointSource returns null when inactive or empty", () => {
     expect(billCheckpointSource({ id: "b", amount: 0, is_active: true, due_day: 5 })).toBeNull();
     expect(billCheckpointSource({ id: "b", amount: 100, is_active: false, due_day: 5 })).toBeNull();
+  });
+});
+
+describe("dueCheckpointNotices", () => {
+  const today = d(2026, 12, 9);
+  const sources = checkpointSources(
+    [{ id: "d1", name: "Car loan", emi_amount: 10000, is_active: true, start_date: "2025-01-10" }],
+    [{ id: "b1", name: "Rent", amount: 5000, is_active: true, due_day: 25 }],
+    today,
+  );
+
+  it("counts a checkpoint due inside the window", () => {
+    // Car loan is due 10 Dec, one day away.
+    expect(dueCheckpointNotices(sources, [], today).map((r) => r.id)).toEqual(["d1"]);
+  });
+
+  it("stays quiet for a due date later in the month", () => {
+    // Rent is due 25 Dec, sixteen days away.
+    expect(dueCheckpointNotices(sources, [], today).some((r) => r.id === "b1")).toBe(false);
+  });
+
+  it("stays quiet once the money is fully set aside", () => {
+    const entries = [{ id: "s1", source_type: "debt", source_id: "d1", amount: 10000, cycle: "2026-12" }];
+    expect(dueCheckpointNotices(sources, entries, today)).toEqual([]);
+  });
+
+  it("still counts a partly funded checkpoint", () => {
+    const entries = [{ id: "s1", source_type: "debt", source_id: "d1", amount: 4000, cycle: "2026-12" }];
+    const rows = dueCheckpointNotices(sources, entries, today);
+    expect(rows.map((r) => r.id)).toEqual(["d1"]);
+    expect(rows[0].remaining).toBe(6000);
+  });
+
+  it("takes a wider window when asked", () => {
+    expect(dueCheckpointNotices(sources, [], today, 30).map((r) => r.id)).toEqual(["d1", "b1"]);
   });
 });
