@@ -70,7 +70,7 @@ export default function RoutineCheckpointCard({ todayIncome }: { todayIncome: nu
             </span>
             <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
           </button>
-          <div className="flex items-center gap-2 px-3 pb-1.5">
+          <div className="flex items-center gap-2 px-3 pb-1">
             <div className="min-w-0 flex-1">
               <div className="flex items-baseline justify-between gap-2 text-xs leading-tight">
                 <span className="truncate font-semibold">
@@ -80,9 +80,6 @@ export default function RoutineCheckpointCard({ todayIncome }: { todayIncome: nu
                   {formatINR(shown.min)}–{formatINR(shown.max, false)}
                 </span>
               </div>
-              <p className="text-[11px] leading-tight text-muted-foreground">
-                {t("checkpoint.soFar")}: {formatINR(todayIncome)}
-              </p>
             </div>
           </div>
         </CardContent>
