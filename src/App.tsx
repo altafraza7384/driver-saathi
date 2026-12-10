@@ -12,7 +12,6 @@ import { AppLayout } from "@/components/layout/AppLayout";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { lazyWithRetry } from "@/lib/lazyWithRetry";
 import { AndroidBackButton } from "@/components/AndroidBackButton";
-import AppCheckDiag from "@/components/AppCheckDiag";
 import { logScreen } from "@/lib/analytics";
 import { useToast } from "@/hooks/use-toast";
 import { sendVerificationEmailToCurrentUser, reloadCurrentUser, ensureVerifiedProfileForCurrentUser } from "@/integrations/firebase/adapter";
@@ -260,7 +259,6 @@ const App = () => (
           <TooltipProvider>
             <Toaster />
             <Sonner />
-            <AppCheckDiag />
             <BrowserRouter>
               <AndroidBackButton />
               <RouteTracker />
