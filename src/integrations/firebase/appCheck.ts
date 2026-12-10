@@ -1,5 +1,5 @@
 import type { FirebaseApp } from "firebase/app";
-import { initializeAppCheck, ReCaptchaEnterpriseProvider } from "firebase/app-check";
+import { initializeAppCheck, ReCaptchaEnterpriseProvider, type AppCheck } from "firebase/app-check";
 
 /**
  * Firebase App Check (web), reCAPTCHA Enterprise provider.
@@ -21,13 +21,24 @@ export const APP_CHECK_DOMAINS = [
   "driver-saathi-app.firebaseapp.com",
 ];
 
+/**
+ * The instance initializeAppCheck created, kept so the diagnostic strip can
+ * ask for a token. Null when init was skipped or failed (any address other
+ * than the two registered domains).
+ */
+let appCheckInstance: AppCheck | null = null;
+
+export function getAppCheckInstance(): AppCheck | null {
+  return appCheckInstance;
+}
+
 export function initAppCheck(
   app: FirebaseApp,
   hostname: string | undefined = typeof location !== "undefined" ? location.hostname : undefined,
 ): boolean {
   if (!hostname || !APP_CHECK_DOMAINS.includes(hostname)) return false;
   try {
-    initializeAppCheck(app, {
+    appCheckInstance = initializeAppCheck(app, {
       provider: new ReCaptchaEnterpriseProvider(APP_CHECK_SITE_KEY),
       isTokenAutoRefreshEnabled: true,
     });
