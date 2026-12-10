@@ -2,7 +2,7 @@ import { useState } from "react";
 import { categoryLabel } from "@/lib/categories";
 import { Plus, Minus, Car, StickyNote, ChevronRight, Target, CreditCard, Heart, AlertTriangle, Wallet } from "lucide-react";
 import NativeAdSlot from "@/components/NativeAdSlot";
-import { NATIVE_AD_UNIT_ID_IMAGE } from "@/lib/nativeAds";
+import { isNativeAdsAvailable, NATIVE_AD_UNIT_ID_IMAGE } from "@/lib/nativeAds";
 import { useNavigate } from "react-router-dom";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -234,13 +234,15 @@ export default function HomePage() {
         </Card>
       </div>
 
-      <div>
-        <Card className="border-0 shadow-sm overflow-hidden">
-          <CardContent className="p-2">
-            <NativeAdSlot height={50} hidden={bellOpen} adUnitId={NATIVE_AD_UNIT_ID_IMAGE} />
-          </CardContent>
-        </Card>
-      </div>
+      {isNativeAdsAvailable() && (
+        <div>
+          <Card className="border-0 shadow-sm overflow-hidden">
+            <CardContent className="p-2">
+              <NativeAdSlot height={50} hidden={bellOpen} adUnitId={NATIVE_AD_UNIT_ID_IMAGE} />
+            </CardContent>
+          </Card>
+        </div>
+      )}
 
       <RoutineCheckpointCard todayIncome={todayIncome} />
 
