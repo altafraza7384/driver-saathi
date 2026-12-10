@@ -242,7 +242,7 @@ export default function HomePage() {
         </Card>
       </div>
 
-      <RoutineCheckpointCard todayIncome={todayIncome} />
+      <RoutineCheckpointCard />
 
       <section className="animate-in fade-in slide-in-from-bottom-2 duration-300">
         <h2 className="mb-2 text-base font-bold">{t("home.quickActions")}</h2>
