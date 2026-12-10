@@ -16,6 +16,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { TimePicker } from "@/components/ui/date-time-picker";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { foregroundNotificationId, requestLocalNotificationPermission } from "@/lib/native-push";
 import {
   ScheduleItem,
@@ -38,6 +39,15 @@ import {
   validateMilestone,
   SCHEDULE_KEYS,
 } from "@/lib/routine";
+import {
+  DEFAULT_EMI_REMINDER,
+  buildEmiReminderNotification,
+  emiNotificationId,
+  emiReminderFromRows,
+  emiReminderPayload,
+  weekdayLabel,
+  type EmiReminderSettings,
+} from "@/lib/emiReminder";
 
 /** Intended values of the rows whose last save failed. The settings
  *  effect overlays these on top of whatever the refetch returns, so a
@@ -48,7 +58,13 @@ interface PendingFailedEdits {
   schedule: ScheduleItem[];
   milestones: Milestone[];
   shiftMode: ShiftMode | null;
+  emiReminder: EmiReminderSettings | null;
 }
+
+/** The routine save result plus the one EMI-reminder row this page also
+ *  writes; the reminder keeps its intended value after a failed save the
+ *  same way the schedule rows do. */
+type RoutineSaveResultWithEmi = RoutineSaveResult & { failedEmiReminder: EmiReminderSettings | null };
 
 /** Stable empty rows for the routine_settings query default (see below). */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -56,13 +72,14 @@ const EMPTY_SETTINGS: any[] = [];
 
 export default function RoutinePage() {
   const { user } = useAuth();
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
   const [schedule, setSchedule] = useState<ScheduleItem[]>(() => mergeSchedule([]));
   const [shiftMode, setShiftMode] = useState<ShiftMode>("day");
   const [milestones, setMilestones] = useState<Milestone[]>(() => mergeMilestones([]));
+  const [emiReminder, setEmiReminder] = useState<EmiReminderSettings>(() => ({ ...DEFAULT_EMI_REMINDER }));
   const [notifStatus, setNotifStatus] = useState<string>("");
   const [pendingFailedEdits, setPendingFailedEdits] = useState<PendingFailedEdits | null>(null);
 
@@ -109,6 +126,9 @@ export default function RoutinePage() {
       modeRow?.message === "night" ? "night" : modeRow?.message === "day" ? "day" : null;
     setShiftMode(resolveShiftMode(storedMode, pendingFailedEdits?.shiftMode ?? null));
     setMilestones(mergedMilestones);
+    // One row holds the EMI reminder. A failed save keeps the driver's edit
+    // on top of the refetched old row, same rule as the schedule rows.
+    setEmiReminder(pendingFailedEdits?.emiReminder ?? emiReminderFromRows(settings as any[]));
   }, [settings, pendingFailedEdits]);
 
   const titleFor = (key: string) => t(`routine.item.${key}`);
@@ -141,15 +161,22 @@ export default function RoutinePage() {
    *  Returns the outcome instead of setting UI state: the caller reports
    *  scheduling separately from the save (see saveMutation) — a
    *  scheduling failure must never be shown as a failed save. */
-  const reschedule = async (items: ScheduleItem[]): Promise<ScheduleOutcome> => {
+  const reschedule = async (items: ScheduleItem[], emi: EmiReminderSettings): Promise<ScheduleOutcome> => {
     try {
       const granted = await requestLocalNotificationPermission();
       if (!granted) return { status: "no-permission" };
       await LocalNotifications.cancel({
-        notifications: SCHEDULE_KEYS.map((key) => ({ id: routineNotificationId(key) })),
+        notifications: [...SCHEDULE_KEYS.map((key) => ({ id: routineNotificationId(key) })), { id: emiNotificationId() }],
       });
       const notifications = buildDailyNotifications(items, titleFor, milestones);
       if (notifications.length > 0) await LocalNotifications.schedule({ notifications });
+      // The EMI checkpoint reminder repeats weekly rather than daily, so it
+      // is its own notification. Its text is static: the amounts live on the
+      // Debts page it opens.
+      const weekly = buildEmiReminderNotification(emi, t("emi.notifTitle"), t("emi.notifBody"));
+      if (weekly) await LocalNotifications.schedule({ notifications: [weekly] });
+      // The status line counts the DAILY reminders; the weekly EMI reminder
+      // is reported by its own settings row, so it is not added here.
       return { status: "scheduled", count: notifications.length };
     } catch (e) {
       // Web without Notification support, or an old APK missing the native
@@ -168,7 +195,7 @@ export default function RoutinePage() {
     // instead of duplicating them, and a legacy random-id row is updated
     // in place. Scheduling runs only when every row saved — the
     // scheduled reminders must match what is stored.
-    mutationFn: async (): Promise<RoutineSaveResult> => {
+    mutationFn: async (): Promise<RoutineSaveResultWithEmi> => {
       const failedKeys: string[] = [];
       const attempt = async (key: string, work: () => Promise<void>) => {
         try {
@@ -183,7 +210,7 @@ export default function RoutinePage() {
       const intendedSchedule = schedule;
       const intendedMilestones = milestones;
       const intendedMode = shiftMode;
-      const upsertRow = async (kind: "schedule" | "milestone" | "shift", key: string, payload: RoutineSettingPayload) => {
+      const upsertRow = async (kind: "schedule" | "milestone" | "shift" | "emi", key: string, payload: RoutineSettingPayload) => {
         const existing = findSettingRow(rows, kind, key);
         if (existing) {
           const { error } = await db.from("routine_settings").update(payload).eq("id", existing.id);
@@ -206,13 +233,17 @@ export default function RoutinePage() {
       await attempt("shift:mode", async () => {
         await upsertRow("shift", "mode", { kind: "shift", key: "mode", message: shiftMode });
       });
-      const scheduleOutcome = failedKeys.length === 0 ? await reschedule(schedule) : null;
+      await attempt("emi:reminder", async () => {
+        await upsertRow("emi", "reminder", emiReminderPayload(emiReminder));
+      });
+      const scheduleOutcome = failedKeys.length === 0 ? await reschedule(schedule, emiReminder) : null;
       return {
         failedKeys,
         schedule: scheduleOutcome,
         failedSchedule: intendedSchedule.filter((item) => failedKeys.includes(`schedule:${item.key}`)),
         failedMilestones: intendedMilestones.filter((m) => failedKeys.includes(`milestone:${m.key}`)),
         failedShiftMode: failedKeys.includes("shift:mode") ? intendedMode : null,
+        failedEmiReminder: failedKeys.includes("emi:reminder") ? emiReminder : null,
       };
     },
     onSuccess: (result) => {
@@ -221,7 +252,7 @@ export default function RoutinePage() {
       // only whether the settings saved; the status line below says only
       // what scheduling did. A scheduling failure never rewrites the
       // save result, and a partial save never hides behind "saved".
-      const total = schedule.length + milestones.length + 1;
+      const total = schedule.length + milestones.length + 2;
       const status = summarizeRoutineSave(result.failedKeys.length, total);
       // Keep the failed rows' intended values, on partial AND on full
       // failure: the invalidation above refetches the OLD stored values,
@@ -232,6 +263,7 @@ export default function RoutinePage() {
           schedule: result.failedSchedule,
           milestones: result.failedMilestones,
           shiftMode: result.failedShiftMode,
+          emiReminder: result.failedEmiReminder,
         });
       } else {
         setPendingFailedEdits(null);
@@ -298,14 +330,20 @@ export default function RoutinePage() {
       prev ? { ...prev, schedule: prev.schedule.map((s) => (s.key === key ? { ...s, ...patch } : s)) } : prev,
     );
   };
-  const updateMilestone = (key: string, patch: Partial<Milestone>) => {
-    setMilestones((prev) => prev.map((m) => (m.key === key ? { ...m, ...patch } : m)));
+  const updateMilestone = (key: string, patch: Partial<Milestone>) => {    setMilestones((prev) => prev.map((m) => (m.key === key ? { ...m, ...patch } : m)));
     setPendingFailedEdits((prev) =>
       prev ? { ...prev, milestones: prev.milestones.map((m) => (m.key === key ? { ...m, ...patch } : m)) } : prev,
     );
   };
 
   const milestoneFor = (key: string) => milestones.find((m) => m.key === key);
+
+  const updateEmiReminder = (patch: Partial<EmiReminderSettings>) => {
+    setEmiReminder((prev) => ({ ...prev, ...patch }));
+    setPendingFailedEdits((prev) =>
+      prev && prev.emiReminder ? { ...prev, emiReminder: { ...prev.emiReminder, ...patch } } : prev,
+    );
+  };
 
   return (
     <div className="space-y-5 p-4 pt-6 pb-24">
@@ -327,6 +365,38 @@ export default function RoutinePage() {
             </div>
           </div>
           <p className="text-xs text-muted-foreground">{t("routine.shiftNote")}</p>
+        </CardContent>
+      </Card>
+
+      <Card className="border-0 shadow-sm">
+        <CardContent className="p-3 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <Label className="text-sm font-semibold">{t("emi.reminderTitle")}</Label>
+            <Switch
+              checked={emiReminder.enabled}
+              onCheckedChange={(v) => updateEmiReminder({ enabled: v })}
+              aria-label={t("emi.reminderTitle")}
+            />
+          </div>
+          <p className="text-xs text-muted-foreground">{t("emi.reminderNote")}</p>
+          <div className="flex items-center gap-2">
+            <Select value={String(emiReminder.weekday)} onValueChange={(v) => updateEmiReminder({ weekday: Number(v) })}>
+              <SelectTrigger className="w-40" aria-label={t("emi.weekday")}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {[0, 1, 2, 3, 4, 5, 6].map((d) => (
+                  <SelectItem key={d} value={String(d)}>{weekdayLabel(language, d)}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <TimePicker
+              id="routine-emi-time"
+              label={t("emi.time")}
+              value={emiReminder.time}
+              onChange={(v) => updateEmiReminder({ time: v })}
+            />
+          </div>
         </CardContent>
       </Card>
 

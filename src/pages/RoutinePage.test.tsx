@@ -177,12 +177,23 @@ describe("RoutinePage save vs scheduling", () => {
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Routine saved"));
     expect(toast.error).not.toHaveBeenCalled();
     expect(toast.info).not.toHaveBeenCalled();
-    // All 7 enabled items scheduled with stable ids.
+    // All 7 enabled items scheduled with stable ids, plus the weekly EMI
+    // reminder as its own notification.
     expect(mockCancel).toHaveBeenCalledTimes(1);
-    expect(mockSchedule).toHaveBeenCalledTimes(1);
+    expect(mockSchedule).toHaveBeenCalledTimes(2);
     const scheduledArg = mockSchedule.mock.calls[0]?.[0] as { notifications: unknown[] } | undefined;
     expect(scheduledArg).toBeDefined();
     expect(scheduledArg!.notifications).toHaveLength(7);
+    // Default reminder: Monday 09:00. Capacitor's on.weekday is 1-7 with
+    // Sunday = 1, so the stored 1 (Monday) is scheduled as 2.
+    const weeklyArg = mockSchedule.mock.calls[1]?.[0] as { notifications: any[] } | undefined;
+    expect(weeklyArg!.notifications).toHaveLength(1);
+    expect(weeklyArg!.notifications[0].schedule.on).toEqual({ weekday: 2, hour: 9, minute: 0 });
+    expect(weeklyArg!.notifications[0].extra).toEqual({ url: "/debts" });
+    // The reminder also lands in storage as its own row.
+    expect(mockSettingsRows.find((r) => r.kind === "emi" && r.key === "reminder")).toMatchObject({
+      time: "09:00", enabled: true, message: "1",
+    });
     await screen.findByText("7 daily reminders scheduled.");
   });
 
@@ -224,7 +235,7 @@ describe("RoutinePage save vs scheduling", () => {
     mockFailKeys.clear();
     await clickSave();
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Routine saved"));
-    expect(mockSchedule).toHaveBeenCalledTimes(1);
+    expect(mockSchedule).toHaveBeenCalledTimes(2);
   });
 
   it("partial save: the failed edit (500 -> 600) survives the refetch, and retry writes 600", async () => {
@@ -271,13 +282,13 @@ describe("RoutinePage save vs scheduling", () => {
     expect(cp1Updates[cp1Updates.length - 1].min_amount).toBe(600);
   });
 
-  it("empty settings + refetch unavailable: two saves store exactly 13 rows, not 26", async () => {
+  it("empty settings + refetch unavailable: two saves store exactly 14 rows, not 28", async () => {
     // REGRESSION (correction 2): no rows stored yet, and the refetch
     // never returns the rows the first save wrote (mockSelectEmpty), so
     // the page still sees an empty settings list on the second save. A
     // second blind insert would duplicate every row (26 stored rows for
-    // 13 logical rows). The upsert must be idempotent: the ACTUAL stored
-    // row count stays 13, with 13 distinct ids.
+    // 14 logical rows). The upsert must be idempotent: the ACTUAL stored
+    // row count stays 14, with 14 distinct ids.
     mockSettingsRows.length = 0;
     mockSelectEmpty = true;
     renderPage();
@@ -286,11 +297,12 @@ describe("RoutinePage save vs scheduling", () => {
     await clickSave();
     await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(2));
 
-    expect(mockSettingsRows).toHaveLength(13);
-    expect(new Set(mockSettingsRows.map((r) => r.id)).size).toBe(13);
+    expect(mockSettingsRows).toHaveLength(14);
+    expect(new Set(mockSettingsRows.map((r) => r.id)).size).toBe(14);
     expect(mockSettingsRows.filter((r) => r.kind === "schedule")).toHaveLength(7);
     expect(mockSettingsRows.filter((r) => r.kind === "milestone")).toHaveLength(5);
     expect(mockSettingsRows.filter((r) => r.kind === "shift")).toHaveLength(1);
+    expect(mockSettingsRows.filter((r) => r.kind === "emi")).toHaveLength(1);
   });
 
   it("legacy rows (random ids) are updated in place, never duplicated", async () => {
@@ -301,9 +313,28 @@ describe("RoutinePage save vs scheduling", () => {
     renderPage();
     await clickSave();
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Routine saved"));
-    expect(mockSettingsRows).toHaveLength(13);
+    expect(mockSettingsRows).toHaveLength(14);
     expect(mockInsertCalls.filter((c) => c.kind === "schedule" || c.kind === "milestone" || c.kind === "shift")).toHaveLength(0);
     expect(mockSettingsRows.find((r) => r.kind === "schedule" && r.key === "cp1")?.id).toBe("s-cp1");
+  });
+
+  it("EMI reminder switched off: stored as off and no weekly notification is scheduled", async () => {
+    renderPage();
+    await screen.findByRole("button", { name: "Save" });
+    // Wait for the stored settings to load, or the load effect would reset
+    // the reminder back to its default before the save.
+    await waitFor(() =>
+      expect((screen.getByLabelText("Checkpoint 1 min") as HTMLInputElement).value).toBe("500"),
+    );
+    fireEvent.click(screen.getByRole("switch", { name: "EMI checkpoint reminder" }));
+    await clickSave();
+
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Routine saved"));
+    expect(mockSettingsRows.find((r) => r.kind === "emi" && r.key === "reminder")).toMatchObject({
+      time: "09:00", enabled: false, message: "1",
+    });
+    // Only the daily batch: an off reminder schedules nothing.
+    expect(mockSchedule).toHaveBeenCalledTimes(1);
   });
 
   it("invalid target blocks the save before any write", async () => {

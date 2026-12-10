@@ -4,6 +4,7 @@ import { ArrowLeft, Bell, X, CheckCheck } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { db } from "@/lib/backend";
 import { useAuth } from "@/hooks/useAuth";
+import { useEmiCheckpointNotices } from "@/hooks/useEmiCheckpointNotices";
 import { useI18n } from "@/lib/i18n";
 import { formatINR, toAmount } from "@/lib/currency";
 import { Button } from "@/components/ui/button";
@@ -101,6 +102,8 @@ export default function NotificationsPage() {
     },
     enabled: !!user,
   });
+  // Same rows the bell counts, so the badge and this list always agree.
+  const checkpointNotices = useEmiCheckpointNotices();
   const loadError = remindersError || debtsError || carChecksError || carDocumentsError || goalsError || healthError;
   const retryAll = () => {
     refetchReminders();
@@ -249,6 +252,20 @@ export default function NotificationsPage() {
       date: todayStr,
     });
   }
+  // One row per checkpoint that still needs money and is due inside the
+  // window. A debt row above may already cover the same loan on its EMI day;
+  // skip those so one EMI never shows twice.
+  checkpointNotices.forEach((item) => {
+    const covered = notifications.some((n) => n.id === `emi-${item.id}` || n.id === `emi-day-${item.id}`);
+    if (covered) return;
+    notifications.push({
+      id: `emi-cp-${item.kind}-${item.id}`,
+      title: item.name,
+      description: `${t("emi.progress", { saved: formatINR(item.setAside), target: formatINR(item.amount) })} • ${t("emi.dueOn", { date: format(parseISO(item.dueDate), "dd MMM") })}`,
+      type: "emi",
+      date: item.dueDate,
+    });
+  });
   const visibleNotifications = allCleared ? [] : notifications.filter((n) => !dismissedIds.has(n.id));
   const dismissOne = useCallback((id: string) => {
     setDismissedIds((prev) => {

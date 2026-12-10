@@ -3,6 +3,7 @@ import { Bell } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { db } from "@/lib/backend";
 import { useAuth } from "@/hooks/useAuth";
+import { useEmiCheckpointNotices } from "@/hooks/useEmiCheckpointNotices";
 import { useI18n } from "@/lib/i18n";
 import { formatINR, toAmount } from "@/lib/currency";
 import { Button } from "@/components/ui/button";
@@ -138,6 +139,10 @@ export function NotificationBell({ open: controlledOpen, onOpenChange }: Notific
     },
     enabled: !!user,
   });
+
+  // EMI checkpoints due soon and not fully set aside. They raise the bell
+  // badge on their own, so the driver sees one without opening Debts.
+  const checkpointNotices = useEmiCheckpointNotices();
 
   const notifications: Notification[] = [];
 
@@ -305,6 +310,21 @@ export function NotificationBell({ open: controlledOpen, onOpenChange }: Notific
       date: todayStr,
     });
   }
+
+  // One row per checkpoint that still needs money and is due inside the
+  // window. A debt row above may already cover the same loan on its EMI day;
+  // skip those so one EMI never shows twice.
+  checkpointNotices.forEach((item) => {
+    const covered = notifications.some((n) => n.id === `emi-${item.id}` || n.id === `emi-day-${item.id}`);
+    if (covered) return;
+    notifications.push({
+      id: `emi-cp-${item.kind}-${item.id}`,
+      title: item.name,
+      description: `${t("emi.progress", { saved: formatINR(item.setAside), target: formatINR(item.amount) })} • ${t("emi.dueOn", { date: format(parseISO(item.dueDate), "dd MMM") })}`,
+      type: "emi",
+      date: item.dueDate,
+    });
+  });
 
   const visibleNotifications = allCleared
     ? []

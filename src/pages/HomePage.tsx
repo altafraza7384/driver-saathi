@@ -16,6 +16,7 @@ import { useQuery } from "@tanstack/react-query";
 import { db } from "@/lib/backend";
 import { NotificationBell } from "@/components/NotificationBell";
 import RoutineCheckpointCard from "@/components/RoutineCheckpointCard";
+import EmiCheckpointCard from "@/components/EmiCheckpointCard";
 import { AnnouncementBanner } from "@/components/AnnouncementBanner";
 import { currentMonth, monthRange, budgetStatus, Budget, localToday } from "@/lib/budgets";
 
@@ -243,6 +244,8 @@ export default function HomePage() {
       </div>
 
       <RoutineCheckpointCard />
+
+      <EmiCheckpointCard />
 
       <section className="animate-in fade-in slide-in-from-bottom-2 duration-300">
         <h2 className="mb-2 text-base font-bold">{t("home.quickActions")}</h2>
