@@ -77,14 +77,14 @@ export default function EmiCheckpointCard() {
       <Card className="border-0 shadow-sm">
         <CardContent className="p-0">
           <button
-            className="flex w-full items-center justify-between gap-2 px-3 pb-0 pt-1.5 text-left"
+            className="flex w-full items-center justify-between gap-2 px-3 pb-0 pt-1 text-left"
             onClick={() => navigate("/debts")}
           >
             <span className="text-[11px] font-semibold leading-tight text-muted-foreground">{t("emi.homeTitle")}</span>
             <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
           </button>
           {items.map((item) => (
-            <div key={`${item.kind}-${item.id}`} className="flex items-center gap-2 px-3 pb-1.5 pt-0.5">
+            <div key={`${item.kind}-${item.id}`} className="flex items-center gap-2 px-3 pb-1 pt-0">
               <div className="min-w-0 flex-1">
                 <div className="flex items-baseline justify-between gap-2 text-xs leading-tight">
                   <span className="truncate font-semibold">{item.name}</span>
@@ -92,7 +92,7 @@ export default function EmiCheckpointCard() {
                     {formatINR(item.setAside)} / {formatINR(item.amount, false)}
                   </span>
                 </div>
-                <Progress value={item.percent} className="mt-0.5 h-1" />
+                <Progress value={item.percent} className="mt-0.5 h-[3px]" />
               </div>
               <span className="shrink-0 text-[11px] leading-tight text-muted-foreground">{dueLabel(item.dueDate)}</span>
             </div>
