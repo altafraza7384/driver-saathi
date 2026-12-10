@@ -210,3 +210,28 @@ export function checkpointProgress(sources: CheckpointSource[], entries: SetAsid
     .map((s) => progressFor(s, entries, today))
     .sort((a, b) => (a.dueDate < b.dueDate ? -1 : a.dueDate > b.dueDate ? 1 : a.name.localeCompare(b.name)));
 }
+
+/** How many days before a due date the bell starts counting a checkpoint. */
+export const CHECKPOINT_NOTICE_WINDOW_DAYS = 3;
+
+/**
+ * Checkpoints that still need money and fall due inside the window, soonest
+ * first. This is what raises the bell badge: a checkpoint that is already
+ * fully set aside, or one due later in the month, stays quiet.
+ */
+export function dueCheckpointNotices(
+  sources: CheckpointSource[],
+  entries: SetAsideEntry[],
+  today: Date = new Date(),
+  windowDays: number = CHECKPOINT_NOTICE_WINDOW_DAYS,
+): CheckpointProgress[] {
+  const start = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  const window = Math.max(0, Math.trunc(windowDays) || 0);
+  return checkpointProgress(sources, entries, today).filter((item) => {
+    if (item.remaining <= 0) return false;
+    const due = new Date(`${item.dueDate}T00:00:00`);
+    if (!Number.isFinite(due.getTime())) return false;
+    const days = Math.round((due.getTime() - start.getTime()) / DAY_MS);
+    return days <= window;
+  });
+}
