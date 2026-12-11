@@ -301,7 +301,7 @@ export interface DailyNotification {
   id: number;
   title: string;
   body: string;
-  schedule: { on: { hour: number; minute: number }; every: "day"; allowWhileIdle: true };
+  schedule: { on: { hour: number; minute: number }; allowWhileIdle: true };
 }
 
 /** Repeating daily reminders for the enabled items. Disabled or
@@ -326,7 +326,7 @@ export function buildDailyNotifications(
       id: routineNotificationId(item.key),
       title: titleFor(item.key),
       body: item.message + targetSuffix,
-      schedule: { on: { hour: t.hour, minute: t.minute }, every: "day", allowWhileIdle: true },
+      schedule: { on: { hour: t.hour, minute: t.minute }, allowWhileIdle: true },
     });
   }
   return out;

@@ -86,8 +86,27 @@ describe("buildDailyNotifications", () => {
     expect(notes).toHaveLength(1);
     expect(notes[0].id).toBe(routineNotificationId("wake"));
     expect(notes[0].schedule.on).toEqual({ hour: 7, minute: 0 });
-    expect(notes[0].schedule.every).toBe("day");
+    // Regression (2026-12-11): the Android plugin reads the trigger in the
+    // order at -> every -> on and returns inside the "every" branch, so
+    // sending every: "day" discarded the hour/minute and turned each of the
+    // seven reminders into "24 hours from now, then every 24 hours", which
+    // delivered all seven together. The wall-clock trigger must stand alone.
+    expect(notes[0].schedule).not.toHaveProperty("every");
     expect(notes[0].title).toBe("title-wake");
+  });
+
+  it("keeps every reminder's own hour and minute (regression, 2026-12-11)", () => {
+    const notes = buildDailyNotifications(DEFAULT_SCHEDULE, titles);
+    expect(notes.map((n) => n.schedule.on)).toEqual([
+      { hour: 7, minute: 0 },
+      { hour: 7, minute: 30 },
+      { hour: 10, minute: 30 },
+      { hour: 13, minute: 30 },
+      { hour: 17, minute: 0 },
+      { hour: 21, minute: 0 },
+      { hour: 22, minute: 0 },
+    ]);
+    for (const n of notes) expect(n.schedule).not.toHaveProperty("every");
   });
 });
 
