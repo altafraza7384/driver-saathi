@@ -148,15 +148,31 @@ describe("initAppCheck on a Capacitor build", () => {
     expect(result.expireTimeMillis).toBeGreaterThan(Date.now());
   });
 
-  it("returns no token instead of throwing when the native token fails", async () => {
+  it("rejects with the real failure instead of resolving a null token", async () => {
     isNativePlatform.mockReturnValue(true);
     isPluginAvailable.mockReturnValue(true);
     nativeGetToken.mockRejectedValue(new Error("no Play Integrity verdict"));
     const mod = await loadModule();
     mod.initAppCheck(app, APP_CHECK_DOMAINS[0]);
 
-    await expect(initConfig().provider.getToken?.()).resolves.toBeNull();
+    // A rejection is the contract the SDK expects: it keeps this message on the
+    // placeholder token it substitutes, so the real reason is logged.
+    await expect(initConfig().provider.getToken?.()).rejects.toThrow(
+      /Native App Check token unavailable: no Play Integrity verdict/,
+    );
     expect(console.warn).toHaveBeenCalled();
+  });
+
+  it("rejects when the plugin returns no token at all", async () => {
+    isNativePlatform.mockReturnValue(true);
+    isPluginAvailable.mockReturnValue(true);
+    nativeGetToken.mockResolvedValue({ token: "" });
+    const mod = await loadModule();
+    mod.initAppCheck(app, APP_CHECK_DOMAINS[0]);
+
+    await expect(initConfig().provider.getToken?.()).rejects.toThrow(
+      /native plugin returned no token/,
+    );
   });
 
   it("retries the native initialize after a failure instead of caching it", async () => {
@@ -168,7 +184,7 @@ describe("initAppCheck on a Capacitor build", () => {
     mod.initAppCheck(app, APP_CHECK_DOMAINS[0]);
     const native = initConfig().provider;
 
-    await expect(native.getToken?.()).resolves.toBeNull();
+    await expect(native.getToken?.()).rejects.toThrow(/bridge not ready/);
     await expect(native.getToken?.()).resolves.toEqual({
       token: "native-token",
       expireTimeMillis: 1,

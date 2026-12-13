@@ -34,6 +34,11 @@ import { Capacitor } from "@capacitor/core";
  * APK built before this change runs this code with no native plugin behind
  * it; it falls back to the reCAPTCHA path it already had. Nothing here turns
  * enforcement on.
+ *
+ * A failed native token is reported to the SDK as a rejection, which the SDK
+ * keeps as the error on the placeholder token it substitutes: requests still
+ * go out, the real reason is logged, and monitor mode records them as
+ * unverified.
  */
 
 export const APP_CHECK_SITE_KEY = "6LfGoT8uAAAAALolwKotcvVrh6XIdXI6_uHu38Yw";
@@ -98,25 +103,36 @@ function loadNativeAppCheck(): Promise<NativeAppCheckPlugin> {
 }
 
 /**
- * Token source for the web SDK's CustomProvider. Returning null means "no
- * token this time": the request goes out unverified, which is what monitor
- * mode already records. It must never throw into the Firebase SDK.
+ * Token source for the web SDK's CustomProvider.
+ *
+ * On failure it rejects with the real reason instead of resolving to null.
+ * That is the contract the SDK is built for: getToken$2() wraps the provider
+ * call in try/catch, so a rejection is kept as the error on the placeholder
+ * token it substitutes (makeDummyTokenResult), and Firestore/Storage log the
+ * actual message and carry on. Resolving null would instead be read as a
+ * token of "null" and produce a TypeError with the real cause lost.
+ *
+ * So a failure here never blocks the app and never throws synchronously; in
+ * monitor mode the request is recorded as unverified, exactly like today.
  */
 export async function getNativeAppCheckToken(): Promise<{
   token: string;
   expireTimeMillis: number;
-} | null> {
+}> {
   try {
     const plugin = await loadNativeAppCheck();
     const result = await plugin.getToken();
-    if (!result || !result.token) return null;
+    if (!result || !result.token) {
+      throw new Error("native plugin returned no token");
+    }
     return {
       token: result.token,
       expireTimeMillis: result.expireTimeMillis ?? Date.now() + NATIVE_TOKEN_TTL_FALLBACK_MS,
     };
   } catch (e) {
-    console.warn("Native App Check token unavailable; continuing without it", e);
-    return null;
+    const reason = e instanceof Error ? e.message : String(e);
+    console.warn("Native App Check token unavailable; continuing without one", e);
+    throw new Error(`Native App Check token unavailable: ${reason}`);
   }
 }
 
