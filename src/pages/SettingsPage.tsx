@@ -13,6 +13,7 @@ import { Switch } from "@/components/ui/switch";
 import { Globe, User, Car, LogOut, Save, ArrowLeft, Pencil, Trash2, Sun, Moon } from "lucide-react";
 import { toast } from "sonner";
 import { isValidPhone } from "@/lib/carSos";
+import { beginRoutineSave, endRoutineSave } from "@/lib/routineSaveGate";
 import { useNavigate } from "react-router-dom";
 import { useTheme } from "next-themes";
 import { LocalNotifications } from "@capacitor/local-notifications";
@@ -82,6 +83,9 @@ export default function SettingsPage() {
   const toggleNightShift = async (checked: boolean) => {
     if (!user || shiftSaving) return;
     setShiftSaving(true);
+    // Same gate as the Routine save: the app-open re-arm must not cancel or
+    // reschedule while this toggle is writing rows and re-arming (routineSaveGate.ts).
+    beginRoutineSave();
     try {
       const mode: ShiftMode = checked ? "night" : "day";
       const upsertRow = async (kind: "schedule" | "milestone" | "shift", key: string, payload: RoutineSettingPayload) => {
@@ -127,6 +131,7 @@ export default function SettingsPage() {
     } catch (e) {
       toast.error(friendlyErrorMessage(e));
     } finally {
+      endRoutineSave();
       setShiftSaving(false);
     }
   };

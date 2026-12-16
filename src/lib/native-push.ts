@@ -199,3 +199,19 @@ export async function requestLocalNotificationPermission(): Promise<boolean> {
   const result = await LocalNotifications.requestPermissions();
   return result.display === "granted";
 }
+
+/**
+ * Whether the OS notification permission is already granted, WITHOUT
+ * prompting. The app-open reminder re-arm uses this: it must never show a
+ * permission dialog on launch, so a not-yet-granted permission just means
+ * the re-arm is skipped (the driver's own Save still asks).
+ */
+export async function hasLocalNotificationPermission(): Promise<boolean> {
+  if (!Capacitor.isNativePlatform()) return true;
+  try {
+    const result = await LocalNotifications.checkPermissions();
+    return result.display === "granted";
+  } catch {
+    return false;
+  }
+}

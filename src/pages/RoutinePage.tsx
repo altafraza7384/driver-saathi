@@ -18,6 +18,7 @@ import { Switch } from "@/components/ui/switch";
 import { TimePicker } from "@/components/ui/date-time-picker";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { foregroundNotificationId, requestLocalNotificationPermission } from "@/lib/native-push";
+import { beginRoutineSave, endRoutineSave } from "@/lib/routineSaveGate";
 import {
   ScheduleItem,
   Milestone,
@@ -196,55 +197,62 @@ export default function RoutinePage() {
     // in place. Scheduling runs only when every row saved — the
     // scheduled reminders must match what is stored.
     mutationFn: async (): Promise<RoutineSaveResultWithEmi> => {
-      const failedKeys: string[] = [];
-      const attempt = async (key: string, work: () => Promise<void>) => {
-        try {
-          await work();
-        } catch {
-          failedKeys.push(key);
+      // The app-open re-arm must never interleave with this save: the gate
+      // covers the row writes AND the reschedule below (routineSaveGate.ts).
+      beginRoutineSave();
+      try {
+        const failedKeys: string[] = [];
+        const attempt = async (key: string, work: () => Promise<void>) => {
+          try {
+            await work();
+          } catch {
+            failedKeys.push(key);
+          }
+        };
+        const rows = settings as any[];
+        // The values the driver intended at save time, kept so the failed
+        // rows can be preserved (and retried) after the refetch.
+        const intendedSchedule = schedule;
+        const intendedMilestones = milestones;
+        const intendedMode = shiftMode;
+        const upsertRow = async (kind: "schedule" | "milestone" | "shift" | "emi", key: string, payload: RoutineSettingPayload) => {
+          const existing = findSettingRow(rows, kind, key);
+          if (existing) {
+            const { error } = await db.from("routine_settings").update(payload).eq("id", existing.id);
+            if (error) throw error;
+          } else {
+            const { error } = await db.from("routine_settings").insert({ ...payload, id: routineSettingId(kind, key), user_id: user!.id });
+            if (error) throw error;
+          }
+        };
+        for (const item of schedule) {
+          await attempt(`schedule:${item.key}`, async () => {
+            await upsertRow("schedule", item.key, { kind: "schedule", key: item.key, time: item.time, enabled: item.enabled, message: item.message });
+          });
         }
-      };
-      const rows = settings as any[];
-      // The values the driver intended at save time, kept so the failed
-      // rows can be preserved (and retried) after the refetch.
-      const intendedSchedule = schedule;
-      const intendedMilestones = milestones;
-      const intendedMode = shiftMode;
-      const upsertRow = async (kind: "schedule" | "milestone" | "shift" | "emi", key: string, payload: RoutineSettingPayload) => {
-        const existing = findSettingRow(rows, kind, key);
-        if (existing) {
-          const { error } = await db.from("routine_settings").update(payload).eq("id", existing.id);
-          if (error) throw error;
-        } else {
-          const { error } = await db.from("routine_settings").insert({ ...payload, id: routineSettingId(kind, key), user_id: user!.id });
-          if (error) throw error;
+        for (const m of milestones) {
+          await attempt(`milestone:${m.key}`, async () => {
+            await upsertRow("milestone", m.key, { kind: "milestone", key: m.key, min_amount: m.min, max_amount: m.max });
+          });
         }
-      };
-      for (const item of schedule) {
-        await attempt(`schedule:${item.key}`, async () => {
-          await upsertRow("schedule", item.key, { kind: "schedule", key: item.key, time: item.time, enabled: item.enabled, message: item.message });
+        await attempt("shift:mode", async () => {
+          await upsertRow("shift", "mode", { kind: "shift", key: "mode", message: shiftMode });
         });
-      }
-      for (const m of milestones) {
-        await attempt(`milestone:${m.key}`, async () => {
-          await upsertRow("milestone", m.key, { kind: "milestone", key: m.key, min_amount: m.min, max_amount: m.max });
+        await attempt("emi:reminder", async () => {
+          await upsertRow("emi", "reminder", emiReminderPayload(emiReminder));
         });
+        const scheduleOutcome = failedKeys.length === 0 ? await reschedule(schedule, emiReminder) : null;
+        return {
+          failedKeys,
+          schedule: scheduleOutcome,
+          failedSchedule: intendedSchedule.filter((item) => failedKeys.includes(`schedule:${item.key}`)),
+          failedMilestones: intendedMilestones.filter((m) => failedKeys.includes(`milestone:${m.key}`)),
+          failedShiftMode: failedKeys.includes("shift:mode") ? intendedMode : null,
+          failedEmiReminder: failedKeys.includes("emi:reminder") ? emiReminder : null,
+        };
+      } finally {
+        endRoutineSave();
       }
-      await attempt("shift:mode", async () => {
-        await upsertRow("shift", "mode", { kind: "shift", key: "mode", message: shiftMode });
-      });
-      await attempt("emi:reminder", async () => {
-        await upsertRow("emi", "reminder", emiReminderPayload(emiReminder));
-      });
-      const scheduleOutcome = failedKeys.length === 0 ? await reschedule(schedule, emiReminder) : null;
-      return {
-        failedKeys,
-        schedule: scheduleOutcome,
-        failedSchedule: intendedSchedule.filter((item) => failedKeys.includes(`schedule:${item.key}`)),
-        failedMilestones: intendedMilestones.filter((m) => failedKeys.includes(`milestone:${m.key}`)),
-        failedShiftMode: failedKeys.includes("shift:mode") ? intendedMode : null,
-        failedEmiReminder: failedKeys.includes("emi:reminder") ? emiReminder : null,
-      };
     },
     onSuccess: (result) => {
       queryClient.invalidateQueries({ queryKey: ["routine_settings"] });
