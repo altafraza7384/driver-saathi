@@ -1,7 +1,6 @@
 import { useEffect, useRef } from "react";
 import { Capacitor } from "@capacitor/core";
 import { LocalNotifications } from "@capacitor/local-notifications";
-import { toast } from "sonner";
 import { db } from "@/lib/backend";
 import { useAuth } from "@/hooks/useAuth";
 import { useI18n } from "@/lib/i18n";
@@ -19,8 +18,11 @@ import { mergeMilestones, mergeSchedule, milestoneRows } from "@/lib/routine";
  * route changes do not repeat it), and it never prompts for permission, so
  * it cannot interrupt launch with a dialog.
  *
- * Silent unless scheduling fails: the outcome is otherwise only visible in
- * the reminders themselves.
+ * Silent, by design. A failed heal is logged with console.warn and nothing
+ * else: the driver cannot act on a background re-arm failing, it would greet
+ * him on every launch while the cause persists, and the place that reports a
+ * scheduling failure to him is the Save path, which is where he actually
+ * asked for reminders.
  */
 export function useRoutineReminderRearm(): void {
   const { user } = useAuth();
@@ -58,8 +60,6 @@ export function useRoutineReminderRearm(): void {
       },
       titleFor: (key) => t(`routine.item.${key}`),
       warn: (message, error) => console.warn(message, error),
-    }).then((outcome) => {
-      if (outcome === "failed") toast.warning(t("routine.notifFailed"));
     });
   }, [user?.id, t]);
 }
