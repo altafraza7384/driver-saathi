@@ -39,9 +39,14 @@ export function useRoutineReminderRearm(): void {
         const { data, error } = await db.from("routine_settings").select("*");
         if (error) return null;
         const rows = (data ?? []) as { kind?: string }[];
+        const scheduleRows = rows.filter((r) => r.kind === "schedule");
+        const milestoneRowsOnly = rows.filter((r) => r.kind === "milestone");
         return {
-          schedule: mergeSchedule(rows.filter((r) => r.kind === "schedule") as never),
-          milestones: mergeMilestones(milestoneRows(rows.filter((r) => r.kind === "milestone") as never)),
+          // No rows means no opt-in. mergeSchedule() would hand back the
+          // enabled-by-default preset, which would arm seven reminders for a
+          // driver who never saved this page.
+          schedule: scheduleRows.length > 0 ? mergeSchedule(scheduleRows as never) : null,
+          milestones: mergeMilestones(milestoneRows(milestoneRowsOnly as never)),
         };
       },
       isSaveInFlight: isRoutineSaveInFlight,

@@ -83,6 +83,17 @@ describe("rearmRoutineReminders", () => {
     expect(schedule).not.toHaveBeenCalled();
   });
 
+  it("never opts a driver in: with no stored schedule row it only clears", async () => {
+    // A driver who never saved Roz ka Routine has no schedule row. The
+    // defaults are page defaults, not an opt-in, so nothing may be armed.
+    const { deps, cancel, schedule } = makeDeps({ loadSettings: async () => ({ schedule: null, milestones: [] }) });
+
+    await expect(rearmRoutineReminders(deps)).resolves.toBe("cleared");
+
+    expect(cancel).toHaveBeenCalledWith(SCHEDULE_KEYS.map((key) => routineNotificationId(key)));
+    expect(schedule).not.toHaveBeenCalled();
+  });
+
   it("does nothing on the web", async () => {
     const loadSettings = vi.fn(async () => stored());
     const { deps, cancel, schedule } = makeDeps({ isNative: () => false, loadSettings });

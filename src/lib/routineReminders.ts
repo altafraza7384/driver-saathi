@@ -28,6 +28,13 @@ import {
  * the next occurrence of its own time, so re-running it changes nothing
  * while the stored settings are unchanged.
  *
+ * A driver who has never stored a schedule row has NOT opted in: the routine
+ * defaults are page defaults, not a decision, and arming seven daily
+ * reminders for someone who only granted the permission for SOS or push
+ * would be a new opt-in dressed up as a heal. So when there is no stored
+ * schedule row at all, this only cancels the seven ids (clearing anything
+ * stale) and arms nothing.
+ *
  * Deliberately narrow: native only, notification permission already granted
  * (never prompts), the settings read must succeed, and never while a save is
  * in flight. The EMI reminder and the foreground push id are NOT touched —
@@ -36,6 +43,7 @@ import {
 
 export type RearmOutcome =
   | "rearmed"
+  | "cleared"
   | "skipped-web"
   | "skipped-permission"
   | "skipped-settings"
@@ -43,7 +51,11 @@ export type RearmOutcome =
   | "failed";
 
 export interface RearmStoredSettings {
-  schedule: ScheduleItem[];
+  /**
+   * The stored schedule, or null when the driver has no stored schedule row
+   * at all. Null is NOT the same as the defaults: it means no opt-in.
+   */
+  schedule: ScheduleItem[] | null;
   milestones: Milestone[];
 }
 
@@ -74,12 +86,17 @@ export async function rearmRoutineReminders(deps: RearmDeps): Promise<RearmOutco
     // Checked again after the await: a save can start while the settings
     // are loading, and it must win over this re-arm.
     if (deps.isSaveInFlight()) return "skipped-saving";
-    const notifications = buildDailyNotifications(stored.schedule, deps.titleFor, stored.milestones);
+    // No stored row at all: the driver never opted in. Clear anything
+    // stale, arm nothing.
+    const notifications =
+      stored.schedule === null
+        ? []
+        : buildDailyNotifications(stored.schedule, deps.titleFor, stored.milestones);
     await deps.cancel(routineReminderIds());
-    // Nothing enabled is a valid outcome: the stale alarms are still
+    // Nothing enabled is a valid outcome too: the stale alarms are still
     // cancelled, and no new ones are armed.
     if (notifications.length > 0) await deps.schedule(notifications);
-    return "rearmed";
+    return stored.schedule === null ? "cleared" : "rearmed";
   } catch (e) {
     deps.warn("Routine reminder re-arm failed", e);
     return "failed";
