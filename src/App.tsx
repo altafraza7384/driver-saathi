@@ -7,6 +7,7 @@ import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation, useNavigat
 import { I18nProvider, useI18n } from "@/lib/i18n";
 import { db } from "@/lib/backend";
 import { AuthProvider, useAuth } from "@/hooks/useAuth";
+import { useRoutineReminderRearm } from "@/hooks/useRoutineReminderRearm";
 import { ThemeProvider } from "next-themes";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
@@ -175,6 +176,15 @@ function VerifyEmailScreen() {
   );
 }
 
+// Heals the daily reminders once per app session: cancels the seven routine
+// ids and reschedules them from the stored settings, so alarms armed by an
+// older bundle cannot keep firing a whole day's reminders together. Native
+// only, never prompts, skipped while a save is in flight. Renders nothing.
+function RoutineReminderRearm() {
+  useRoutineReminderRearm();
+  return null;
+}
+
 function ProtectedRoutes() {
   const { user, loading } = useAuth();
   const location = useLocation();
@@ -239,7 +249,12 @@ function ProtectedRoutes() {
     return <Outlet />;
   }
 
-  return <AppLayout />;
+  return (
+    <>
+      <RoutineReminderRearm />
+      <AppLayout />
+    </>
+  );
 }
 
 // Logs the current route as the Analytics screen (native only, fire-and-forget).
