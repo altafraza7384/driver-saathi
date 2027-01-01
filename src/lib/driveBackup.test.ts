@@ -83,7 +83,12 @@ describe("uploadToDrive", () => {
     const headers = init.headers as Record<string, string>;
     expect(headers.Authorization).toBe("Bearer token-1");
     expect(headers["Content-Type"]).toContain("multipart/related; boundary=");
-    const bodyText = new TextDecoder().decode(await (init.body as Blob).arrayBuffer());
+    const bodyText = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => reject(reader.error);
+      reader.readAsText(init.body as Blob);
+    });
     expect(bodyText).toContain('"name":"backup.json"');
     expect(bodyText).toContain('"parents":["folder-1"]');
     expect(bodyText).toContain('{"app":"Driver Saathi"}');
