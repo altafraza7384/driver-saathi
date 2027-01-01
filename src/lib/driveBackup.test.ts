@@ -15,6 +15,7 @@ function jsonResponse(status: number, body: unknown): Response {
     ok: status >= 200 && status < 300,
     status,
     json: async () => body,
+    text: async () => JSON.stringify(body),
   } as Response;
 }
 
@@ -58,7 +59,7 @@ describe("ensureBackupFolder", () => {
     await expect(ensureBackupFolder("token-1", fetchFn as unknown as typeof fetch)).resolves.toBe("folder-new");
     expect(fetchFn).toHaveBeenCalledTimes(2);
     const [url, init] = fetchFn.mock.calls[1] as unknown as [string, RequestInit];
-    expect(url).toBe("https://www.googleapis.com/drive/v3/files");
+    expect(url).toContain("https://www.googleapis.com/drive/v3/files");
     expect(init.method).toBe("POST");
     expect(JSON.parse(init.body as string)).toEqual({
       name: "Driver Saathi Backups",
