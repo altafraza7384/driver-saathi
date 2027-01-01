@@ -209,7 +209,7 @@ export function buildBackupReminderNotification(schedule: BackupSchedule, title:
     schedule: {
       // Capacitor weekday is 1 = Sunday .. 7 = Saturday; omit it for daily.
       on: schedule.weekday >= 0 ? { weekday: schedule.weekday + 1, hour, minute } : { hour, minute },
-      allowWhileIdle: true,
+      allowWhileIdle: true as const,
     },
   };
 }
