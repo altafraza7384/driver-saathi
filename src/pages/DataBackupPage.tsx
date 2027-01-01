@@ -158,9 +158,10 @@ export default function DataBackupPage() {
             </SelectContent>
           </Select>
           <TimePicker
+            id="backup-schedule-time"
+            label={t("backup.scheduleTitle")}
             value={schedule.time}
             onChange={(time) => void updateSchedule({ ...schedule, time })}
-            disabled={!schedule.enabled}
           />
         </div>
       </div>
