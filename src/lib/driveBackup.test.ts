@@ -46,7 +46,7 @@ describe("ensureBackupFolder", () => {
     expect(fetchFn).toHaveBeenCalledTimes(1);
     const [url, init] = fetchFn.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toContain("https://www.googleapis.com/drive/v3/files?q=");
-    expect(decodeURIComponent(url)).toContain("Driver Saathi Backups");
+    expect(decodeURIComponent(url.replace(/\+/g, " "))).toContain("Driver Saathi Backups");
     expect(init.headers).toEqual({ Authorization: "Bearer token-1" });
   });
 
@@ -83,7 +83,7 @@ describe("uploadToDrive", () => {
     const headers = init.headers as Record<string, string>;
     expect(headers.Authorization).toBe("Bearer token-1");
     expect(headers["Content-Type"]).toContain("multipart/related; boundary=");
-    const bodyText = await (init.body as Blob).text();
+    const bodyText = new TextDecoder().decode(await (init.body as Blob).arrayBuffer());
     expect(bodyText).toContain('"name":"backup.json"');
     expect(bodyText).toContain('"parents":["folder-1"]');
     expect(bodyText).toContain('{"app":"Driver Saathi"}');
