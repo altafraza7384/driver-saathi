@@ -72,6 +72,9 @@ export default function PrivacyPolicyPage() {
           <li><strong>For other purposes</strong> such as data analysis and service improvement</li>
         </ul>
 
+        <h3 className="text-base font-semibold mt-4">Google Drive Backup</h3>
+        <p>If You use the Google Drive backup feature, the backup file is saved in Your own Google Drive account, in a folder created by the Application. We do not see, receive or store that backup file, and the Application can access only the files it created itself in Your Drive — it cannot read Your other Drive files. You can delete the backup from Your Drive at any time.</p>
+
         <h3 className="text-base font-semibold mt-4">Retention of Your Personal Data</h3>
         <p>We retain Your Personal Data only for as long as necessary. Retention periods:</p>
         <ul className="list-disc pl-5 space-y-1">
